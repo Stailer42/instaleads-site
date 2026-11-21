@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#111214">
 <title>InstaLeads</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23d9603b'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='white' font-family='sans-serif'%3EL%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
 <header class="bar">
@@ -16,7 +16,12 @@
 </header>
 
 <main class="wrap">
-  <section class="control" aria-label="Пошук">
+  <div class="source" role="group" aria-label="Джерело лідів">
+    <button type="button" class="fchip" data-src="ig" aria-pressed="true">Instagram</button>
+    <button type="button" class="fchip" data-src="tg" aria-pressed="false">Telegram</button>
+  </div>
+
+  <section class="control ig-only" aria-label="Пошук">
     <div class="count">
       <label for="count" class="count-label">Скільки бізнесів шукати <output id="count-out" for="count">20</output></label>
       <input type="range" id="count" min="1" max="30" step="1" value="20">
@@ -38,16 +43,18 @@
     <p class="muted small" id="last-run"></p>
   </section>
 
+  <section class="tg-info tg-only" id="tg-info" aria-label="Збір з Telegram" aria-live="polite"></section>
+
   <section class="actions" aria-label="Дії">
-    <button class="ghost" id="btn-history" type="button" aria-haspopup="dialog">Історія пошуків</button>
+    <button class="ghost ig-only" id="btn-history" type="button" aria-haspopup="dialog">Історія пошуків</button>
     <button class="ghost" id="btn-clear" type="button" aria-haspopup="dialog">Очистити все</button>
     <label class="switch push"><input type="checkbox" id="no-confirm"> Видаляти без підтвердження</label>
   </section>
 
-  <section class="insight" id="insight" aria-label="Висновки тижня" hidden></section>
+  <section class="insight ig-only" id="insight" aria-label="Висновки тижня" hidden></section>
 
   <section class="tools" aria-label="Пошук і фільтри">
-    <input type="search" id="q" class="search" placeholder="Назва, @нік або місто" aria-label="Пошук за назвою, ніком або містом" autocomplete="off" spellcheck="false">
+    <input type="search" id="q" class="search" placeholder="Назва, @нік, місто або слово з поста" aria-label="Пошук за назвою, ніком, містом або текстом поста" autocomplete="off" spellcheck="false">
     <div class="filters" role="group" aria-label="Фільтр за статусом">
       <button type="button" class="fchip" data-f="all">Усі</button>
       <button type="button" class="fchip" data-f="new" aria-pressed="false">Нові</button>
@@ -57,16 +64,23 @@
       <button type="button" class="fchip" data-f="refused" aria-pressed="false">Відмова</button>
       <button type="button" class="fchip" data-f="client" aria-pressed="false">Клієнт</button>
     </div>
+    <div class="filters tg-only" id="tg-types" role="group" aria-label="Фільтр за типом">
+      <button type="button" class="fchip" data-t="all" aria-pressed="true">Усі типи</button>
+      <button type="button" class="fchip" data-t="site" aria-pressed="false">Замовлення</button>
+      <button type="button" class="fchip" data-t="vacancy" aria-pressed="false">Вакансії</button>
+      <button type="button" class="fchip" data-t="bot" aria-pressed="false">Боти</button>
+    </div>
+    <label class="switch tg-only"><input type="checkbox" id="tg-weak"> Показати слабкі (менше 40)</label>
     <span class="muted small" id="counter" aria-live="polite"></span>
   </section>
 
   <p class="notice" id="notice" hidden></p>
   <div class="grid" id="grid"></div>
-  <section class="stats" id="stats" hidden></section>
-  <section class="stats" id="when" aria-label="Коли писати" hidden></section>
+  <section class="stats ig-only" id="stats" hidden></section>
+  <section class="stats ig-only" id="when" aria-label="Коли писати" hidden></section>
 </main>
 
-<footer class="foot muted small" id="alltime" hidden></footer>
+<footer class="foot muted small ig-only" id="alltime" hidden></footer>
 
 <div class="sendbar" id="sendbar" hidden>
   <span id="send-count"></span>
@@ -139,6 +153,6 @@
 </dialog>
 
 <div class="toast" id="toast" role="status" hidden><span id="toast-text"></span><button type="button" id="toast-act" hidden></button></div>
-<script src="script.js?v=6"></script>
+<script src="script.js?v=7"></script>
 </body>
 </html>

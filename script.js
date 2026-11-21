@@ -20,6 +20,7 @@ const state = {
   texts: {}, regenPending: new Set(), openId: null,
   deleted: { cleared_before: null, ids: {} }, pendingDel: new Set(), delTimer: null,
   runs: [], insight: null, nicheNames: {}, runId: null, ringMax: 0,
+  tg: {}, tgRuns: [], src: "ig", tgMin: 40,
 };
 const VAR_KINDS = ["dm", "followup", "after_yes"];
 const VAR_KEY = "instaleads.var";
@@ -29,6 +30,15 @@ const COUNT_KEY = "instaleads.count";
 const NOCONFIRM_KEY = "instaleads.noconfirm";
 const DEFAULT_FILTER = ["new", "wrote", "replied"];   // як раніше: без відмов і клієнтів
 const UNDO_MS = 5000;
+const SRC_KEY = "instaleads.src";
+const TGTYPE_KEY = "instaleads.tgtype";
+const TGWEAK_KEY = "instaleads.tgweak";
+const TG_TYPE = { site: "Замовлення сайту", vacancy: "Вакансія", bot: "Бот / автоматизація" };
+const YNU = { yes: "так", no: "ні", unknown: "невідомо" };
+const isTg = (id) => String(id || "").startsWith("tg:");
+/* Лід за id з потрібного джерела: Instagram у state.leads, Telegram у state.tg. */
+const leadById = (id) => (isTg(id) ? state.tg[id] : state.leads[id]);
+const leadName = (l) => (isTg(l.id) ? (l.title || l.channel_title || "Telegram-пост") : l.name);
 
 /* ---------------------------------------------------------------- утиліти */
 function store(key, value) {
@@ -190,11 +200,12 @@ async function loadAll() {
   }
   notice("");
   try {
-    const [leads, status, sent, last, cfgText, mocks, texts, deleted, runsIdx, insight] = await Promise.all([
+    const [leads, status, sent, last, cfgText, mocks, texts, deleted, runsIdx, insight, tgLeads, tgRuns] = await Promise.all([
       readJson("data/leads.json", {}), readJson("data/status.json", {}), readJson("data/sent.json", { log: [] }),
       readJson("data/last_run.json", null), readText("config.yaml"), readOverlays("mockups"), readOverlays("texts"),
       readJson("data/deleted.json", { cleared_before: null, ids: {} }), readJson("data/runs_index.json", null),
       readLatestInsight().catch(() => null),
+      readJson("data/tg_leads.json", {}), readJson("data/tg_runs.json", { runs: [] }),
     ]);
     state.leads = leads.data || {};
     for (const ov of mocks) {           // накладки від workflow mockup
@@ -207,11 +218,14 @@ async function loadAll() {
     state.lastRun = last.data;
     state.emailLimit = parseLimit(cfgText || "");
     state.nicheNames = parseNiches(cfgText || "");
+    { const m = (cfgText || "").match(/^\s*min_panel_score:\s*(\d+)/m); state.tgMin = m ? +m[1] : 40; }
     state.deleted = { cleared_before: null, ids: {}, ...(deleted.data || {}) };
     // до першого пошуку з новим merge.py індексу ще немає: показуємо хоча б останній пошук
     state.runs = (runsIdx.data && Array.isArray(runsIdx.data.runs)) ? runsIdx.data.runs
       : (last.data ? [{ ...last.data, excluded: (last.data.excluded || []).length }] : []);
     state.insight = insight;
+    state.tg = tgLeads.data || {};
+    state.tgRuns = Array.isArray(tgRuns.data?.runs) ? tgRuns.data.runs : [];
     render();
   } catch (e) {
     notice(e.message);
@@ -236,6 +250,10 @@ function parseNiches(yaml) {
 function isDeleted(l) {
   const d = state.deleted || {};
   if ((d.ids || {})[l.id]) return true;
+  if (isTg(l.id)) {   // «Очистити все» на вкладці Telegram пише своє поле, як is_tg_deleted у tg_merge.py
+    const found = new Date(l.found_at || NaN);
+    return !!d.tg_cleared_before && !isNaN(found) && found <= new Date(d.tg_cleared_before);
+  }
   if (!d.cleared_before) return false;
   const found = new Date(l.found_at || NaN);
   return isNaN(found) || found <= new Date(d.cleared_before);   // без дати = старий лід, як is_deleted у common.py
@@ -339,30 +357,43 @@ function matchQuery(l, q) {
 }
 function renderFilterChips() {
   const f = getFilter();
-  document.querySelectorAll(".fchip").forEach((b) => {
+  document.querySelectorAll(".fchip[data-f]").forEach((b) => {
     if (b.dataset.f === "all") b.setAttribute("aria-pressed", String(!f.size));
     else b.setAttribute("aria-pressed", String(f.has(b.dataset.f)));
   });
 }
 
 function render() {
+  const tg = state.src === "tg";
+  document.body.dataset.src = state.src;
+  document.querySelectorAll(".source .fchip").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.src === state.src)));
   const f = getFilter();
   const q = norm($("#q").value).replace(/^@/, "");
-  const all = prioritySort(Object.values(state.leads).filter(isVisible));
+  const all = tg ? tgSort(Object.values(state.tg).filter(isVisible)) : prioritySort(Object.values(state.leads).filter(isVisible));
   const total = all.length;
-  const list = all.filter((l) => matchFilter(l, f) && matchQuery(l, q));
+  const list = tg
+    ? all.filter((l) => matchFilter(l, f) && matchTgType(l) && matchTgQuery(l, q))
+    : all.filter((l) => matchFilter(l, f) && matchQuery(l, q));
   renderFilterChips();
+  if (tg) renderTgTypes();
   $("#counter").textContent = `Показано ${list.length} з ${total}`;
   $("#btn-clear").disabled = !total;
   for (const id of state.picked) if (!state.leads[id] || !isVisible(state.leads[id])) state.picked.delete(id);
   const grid = $("#grid");
   grid.innerHTML = "";
   if (!total) {
-    grid.innerHTML = '<p class="muted">Лідів ще немає. Натисни «Почати пошук».</p>';
+    grid.innerHTML = tg
+      ? '<p class="muted">Telegram-лідів ще немає. Натисни іконку «InstaLeads TG» на маку.</p>'
+      : '<p class="muted">Лідів ще немає. Натисни «Почати пошук».</p>';
   } else if (!list.length) {
     grid.innerHTML = '<p class="muted">Нічого не знайдено. Зміни пошук або фільтр.</p>';
   }
-  for (const l of list) grid.appendChild(card(l));
+  for (const l of list) grid.appendChild(tg ? tgCard(l) : card(l));
+  if (tg) {
+    $("#sendbar").hidden = true;
+    renderTgInfo();
+    return;
+  }
   const lr = state.lastRun;
   $("#last-run").textContent = lr
     ? `Останній пошук: ${new Date(lr.run_id).toLocaleString("uk-UA")}, знайдено ${lr.found}, макетів ${(lr.mockups || []).length}, Apify ≈ $${lr.apify_usd ?? "?"}`
@@ -372,6 +403,139 @@ function render() {
   renderWhen();
   renderAllTime();
   renderInsight();
+}
+
+/* ---------------------------------------------------------------- Telegram */
+const tgTier = (s) => (s >= 80 ? "гарячий" : s >= 60 ? "теплий" : s >= state.tgMin ? "звичайний" : "слабкий");
+function tgSort(list) {
+  return [...list].sort((a, b) => (b.score || 0) - (a.score || 0) || new Date(b.date) - new Date(a.date));
+}
+function getTgType() { const t = store(TGTYPE_KEY); return TG_TYPE[t] ? t : "all"; }
+function matchTgType(l) {
+  const t = getTgType();
+  if (t !== "all" && l.type !== t) return false;
+  return $("#tg-weak").checked || (l.score || 0) >= state.tgMin;
+}
+function matchTgQuery(l, q) {
+  if (!q) return true;
+  return [l.title, l.channel, l.channel_title, l.author, "@" + (l.author || ""), l.text].some((x) => norm(x).includes(q));
+}
+function renderTgTypes() {
+  const t = getTgType();
+  document.querySelectorAll("#tg-types .fchip").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.t === t)));
+}
+function ago(iso) {
+  const h = (Date.now() - new Date(iso).getTime()) / 36e5;
+  if (!isFinite(h)) return "";
+  if (h < 1) return "щойно";
+  if (h < 24) return `${Math.floor(h)} год тому`;
+  return `${Math.floor(h / 24)} дн. тому`;
+}
+const tgPost = (l) => `https://t.me/${encodeURIComponent(l.channel)}/${encodeURIComponent(l.msg_id)}`;
+const tgUser = (u) => `https://t.me/${encodeURIComponent(u)}`;
+function renderTgInfo() {
+  const r = state.tgRuns[state.tgRuns.length - 1];
+  const box = $("#tg-info");
+  box.innerHTML = r
+    ? `<p>Остання оцінка: ${esc(new Date(r.run_at).toLocaleString("uk-UA"))} / постів ${esc(r.posts)} / у панель ${esc(r.kept)} / гарячих ${esc(r.hot)}${r.carried ? ` / ще чекають ${esc(r.carried)}` : ""}</p>
+       ${r.carried ? `<button class="ghost" type="button" id="btn-tg-judge" ${state.tgJudging ? "disabled" : ""}>${state.tgJudging ? "Оцінюю, онови сторінку за 5 хвилин" : "Оцінити решту"}</button>` : ""}
+       <p class="small muted">Новий збір запускається іконкою «InstaLeads TG» на маку. Оцінка займає 3-8 хвилин, потім онови сторінку.</p>`
+    : '<p class="small muted">Збір запускається іконкою «InstaLeads TG» на маку. Оцінка займає 3-8 хвилин, потім онови сторінку.</p>';
+  $("#last-run").textContent = "";
+  $("#tg-weak").parentElement.lastChild.textContent = ` Показати слабкі (менше ${state.tgMin})`;
+  const jb = $("#btn-tg-judge");
+  if (jb) jb.addEventListener("click", async () => {
+    state.tgJudging = true; renderTgInfo();
+    try { await dispatch("tg_judge.yml", {}); toast("Оцінку запущено"); }
+    catch (e) { state.tgJudging = false; renderTgInfo(); toast(e.message); }
+  });
+}
+
+function tgCard(l) {
+  const st = effectiveStatus(l.id);
+  const el = document.createElement("article");
+  el.className = "card" + (needsFollowup(l.id) ? " followup" : "") + (st && ["refused", "client"].includes(st.code) ? " closed" : "");
+  const tier = tgTier(l.score || 0);
+  el.innerHTML = `
+    <button class="card-open" type="button" aria-label="Відкрити ${esc(leadName(l))}"></button>
+    <div class="card-top">
+      <div>
+        <h3>${esc(leadName(l))}</h3>
+        <div class="handle">${esc(l.channel_title || l.channel)} / ${esc(ago(l.date))}</div>
+      </div>
+      <div class="score t-${esc(tier)}">${esc(l.score)}<small>${esc(tier)}</small></div>
+    </div>
+    <p class="excerpt">${esc(String(l.text || "").slice(0, 220))}</p>
+    <div class="chips">
+      <span class="chip">${esc(TG_TYPE[l.type] || "Лід")}</span>
+      ${l.budget ? `<span class="chip">${esc(l.budget)}</span>` : ""}
+      ${st ? `<span class="chip st">${esc(STATUS[st.code] || st.code)}${kyivParts(st.ts) ? ` / ${esc(whenShort(st.ts))}` : ""}</span>` : ""}
+      ${l.needs_review ? '<span class="chip warn">Перевірити текст</span>' : ""}
+      ${needsFollowup(l.id) ? '<span class="chip">Час для фолоуапу</span>' : ""}
+      ${l.author ? `<span class="channels" aria-label="Є автор у Telegram">${ICON.telegram}</span>` : ""}
+    </div>
+    <div class="card-foot">
+      <span></span>
+      <button class="card-del" type="button" aria-label="Видалити ${esc(leadName(l))}">${ICON.x}</button>
+    </div>
+  `;
+  el.querySelector(".card-open").addEventListener("click", () => openLead(l.id));
+  el.querySelector(".card-del").addEventListener("click", () => deleteLead(l.id));
+  return el;
+}
+
+function openTg(id) {
+  const l = state.tg[id];
+  if (!l) return;
+  state.openId = id;
+  $("#lead-title").textContent = `${leadName(l)} / ${l.score}`;
+  const kv = [
+    ["Тип", TG_TYPE[l.type] || "невідомо"],
+    ["Канал", l.channel_title || l.channel],
+    ["Опубліковано", `${whenLong(l.date) || ""} (${ago(l.date)})`],
+    ["Оцінка", `${l.score}, ${tgTier(l.score || 0)}`],
+    ["Україна", YNU[l.ukraine] || "невідомо"],
+    ...(l.type === "vacancy" ? [["Фріланс", YNU[l.freelance] || "невідомо"]] : []),
+    ...(l.budget ? [["Бюджет", l.budget]] : []),
+    ...(l.deadline ? [["Терміни", l.deadline]] : []),
+    ...(l.contact ? [["Контакт у пості", l.contact]] : []),
+  ].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+  $("#lead-body").innerHTML = `
+    ${l.needs_review ? `<p class="warn small">Відповідь не пройшла автоперевірку: ${esc((l.review_notes || []).join("; "))}</p>` : ""}
+    <dl class="kv">${kv}</dl>
+    <h4>Чому такий бал</h4>
+    <p>${esc(l.why || "")}</p>
+    <h4>Що треба зробити</h4>
+    <p>${esc(l.task || "")}</p>
+    <h4>Де написати</h4>
+    <div class="links">
+      <a href="${esc(safeHref(tgPost(l)))}" target="_blank" rel="noopener">${ICON.open}Відкрити пост</a>
+      ${l.author ? `<a href="${esc(safeHref(tgUser(l.author)))}" target="_blank" rel="noopener">${ICON.telegram}Написати @${esc(l.author)}</a>` : ""}
+    </div>
+    <h4>Відповідь (відправляєш сам)</h4>
+    ${l.reply ? `<pre class="msg">${esc(l.reply)}</pre><div class="links">${copyBtn(l.reply, "Копіювати")}</div>` : '<p class="small muted">Тексту немає.</p>'}
+    <h4>Пост</h4>
+    <pre class="msg">${esc(l.text || "")}</pre>
+    ${statusBlock(id)}
+  `;
+  bindStatus(id);
+  if (!$("#dlg-lead").open) $("#dlg-lead").showModal();
+}
+
+/* Блок «Статус» вікна ліда: спільний для Instagram і Telegram. */
+function statusBlock(id) {
+  const st = effectiveStatus(id);
+  return `
+    <h4>Статус</h4>
+    <label class="small muted" for="st-note">Що відповіли (необов'язково, для висновків тижня)</label>
+    <textarea id="st-note" class="note" rows="2" maxlength="300" placeholder="Наприклад: дорого, вже є розробник, попросили приклади">${esc(state.status[id]?.note || "")}</textarea>
+    <div class="status-row">
+      ${["wrote", "replied", "refused", "client"].map((s) => `<button class="ghost" type="button" data-status="${s}" aria-pressed="${!!(st && st.code === s)}">${STATUS[s]}</button>`).join("")}
+    </div>
+    ${statusLog(id).length ? `<ul class="st-log small muted">${statusLog(id).map((e) => `<li>${esc(STATUS[e.code] || e.code)}: ${esc(whenLong(e.ts))}</li>`).join("")}</ul>` : ""}`;
+}
+function bindStatus(id) {
+  $("#lead-body").querySelectorAll("[data-status]").forEach((b) => b.addEventListener("click", () => setStatus(id, b.dataset.status)));
 }
 
 function card(l) {
@@ -523,6 +687,7 @@ async function requestRegen(id) {
 }
 
 function openLead(id) {
+  if (isTg(id)) { openTg(id); return; }
   const l = state.leads[id];
   if (!l) return;
   state.openId = id;
@@ -572,18 +737,12 @@ function openLead(id) {
     ${mail}
     <h4>Макет</h4>
     ${mock}
-    <h4>Статус</h4>
-    <label class="small muted" for="st-note">Що відповіли (необов'язково, для висновків тижня)</label>
-    <textarea id="st-note" class="note" rows="2" maxlength="300" placeholder="Наприклад: дорого, вже є розробник, попросили приклади">${esc(state.status[id]?.note || "")}</textarea>
-    <div class="status-row">
-      ${["wrote", "replied", "refused", "client"].map((s) => `<button class="ghost" type="button" data-status="${s}" aria-pressed="${!!(st && st.code === s)}">${STATUS[s]}</button>`).join("")}
-    </div>
-    ${statusLog(id).length ? `<ul class="st-log small muted">${statusLog(id).map((e) => `<li>${esc(STATUS[e.code] || e.code)}: ${esc(whenLong(e.ts))}</li>`).join("")}</ul>` : ""}
+    ${statusBlock(id)}
     <h4>Чому такий бал</h4>
     ${signals ? `<ul class="signals">${signals}</ul>` : ""}
     <table class="bd"><tbody>${rows}</tbody></table>
   `;
-  $("#lead-body").querySelectorAll("[data-status]").forEach((b) => b.addEventListener("click", () => setStatus(id, b.dataset.status)));
+  bindStatus(id);
   const mb = $("#btn-mockup");
   if (mb) mb.addEventListener("click", () => requestMockup(id));
   if (!$("#dlg-lead").open) $("#dlg-lead").showModal();
@@ -661,21 +820,21 @@ async function saveDeleted(mutate, message) {
 }
 
 async function deleteLead(id) {
-  const l = state.leads[id];
+  const l = leadById(id);
   if (!l) return;
   if ($("#no-confirm").checked) {
     state.pendingDel.add(id);
     render();
     clearTimeout(state.delTimer);
     const n = state.pendingDel.size;
-    toast(n > 1 ? `Видалено: ${n}` : `Видалено «${l.name}»`, {
+    toast(n > 1 ? `Видалено: ${n}` : `Видалено «${leadName(l)}»`, {
       action: "Повернути", ms: UNDO_MS,
       onAction: () => { clearTimeout(state.delTimer); state.pendingDel.clear(); render(); },
     });
     state.delTimer = setTimeout(flushDeletes, UNDO_MS);
     return;
   }
-  if (!(await confirmBox("Видалити акаунт?", `«${l.name}» зникне з панелі. Шукати його знову не будемо, статус лишиться в статистиці.`, "Так, видалити"))) return;
+  if (!(await confirmBox(isTg(id) ? "Видалити пост?" : "Видалити акаунт?", `«${leadName(l)}» зникне з панелі. ${isTg(id) ? "Цей пост більше не покажемо" : "Шукати його знову не будемо"}, статус лишиться в статистиці.`, "Так, видалити"))) return;
   try {
     await saveDeleted((d) => { d.ids[id] = new Date().toISOString(); }, `delete: ${id}`);
     render();
@@ -699,6 +858,7 @@ async function flushDeletes() {
 }
 
 async function clearAll() {
+  if (state.src === "tg") { clearTg(); return; }
   const n = Object.values(state.leads).filter(isVisible).length;
   if (!n) return;
   // завжди з підтвердженням, галочка «без підтвердження» стосується тільки хрестика
@@ -709,6 +869,19 @@ async function clearAll() {
     state.picked.clear();
     render();
     toast("Панель очищено");
+  } catch (e) { toast(e.message); }
+}
+
+/* «Очистити все» на вкладці Telegram: окреме поле, Instagram-ліди не зачіпає. */
+async function clearTg() {
+  const n = Object.values(state.tg).filter(isVisible).length;
+  if (!n) return;
+  if (!(await confirmBox("Очистити Telegram?", `Прибрати ${n} постів з панелі? Їх більше не покажемо. Статуси лишаться.`, "Так, очистити"))) return;
+  try {
+    clearTimeout(state.delTimer); state.pendingDel.clear();
+    await saveDeleted((d) => { d.tg_cleared_before = new Date().toISOString(); }, `clear telegram: ${n}`);
+    render();
+    toast("Telegram очищено");
   } catch (e) { toast(e.message); }
 }
 
@@ -932,7 +1105,7 @@ const WHEN_MIN = 5;
 function renderWhen() {
   const box = $("#when");
   // status.json і лист живуть і після видалення ліда, тож рахуємо всіх, кому писав
-  const ids = new Set([...Object.keys(state.status), ...(state.sent.log || []).map((r) => r.id)]);
+  const ids = new Set([...Object.keys(state.status).filter((id) => !isTg(id)), ...(state.sent.log || []).map((r) => r.id)]);
   const rows = [...ids].map((id) => ({ k: kyivParts(wroteAt(id)), pos: positive(id) })).filter((r) => r.k);
   if (rows.length < WHEN_MIN) { box.hidden = true; return; }
   const table = (title, labels, keyOf) => {
@@ -985,15 +1158,16 @@ function renderHistory() {
 function renderAllTime() {
   const box = $("#alltime");
   const runs = state.runs;
-  box.hidden = !runs.length && !Object.keys(state.status).length;
+  box.hidden = !runs.length && !Object.keys(state.status).some((id) => !isTg(id));
   if (box.hidden) return;
   const found = runs.reduce((a, r) => a + (r.found || 0), 0);
   const usd = runs.reduce((a, r) => a + (typeof r.apify_usd === "number" ? r.apify_usd : 0), 0);
   const mailed = new Set((state.sent.log || []).map((r) => r.id));
-  const wrote = new Set([...Object.keys(state.status), ...mailed]).size;
-  const rep = Object.keys(state.status).filter(positive).length;
-  const clients = Object.values(state.status).filter((s) => s.status === "client").length;
-  const refused = Object.values(state.status).filter((s) => s.status === "refused").length;
+  const igSt = Object.entries(state.status).filter(([id]) => !isTg(id));   // Telegram рахується окремо
+  const wrote = new Set([...igSt.map(([id]) => id), ...mailed]).size;
+  const rep = igSt.filter(([id]) => positive(id)).length;
+  const clients = igSt.filter(([, s]) => s.status === "client").length;
+  const refused = igSt.filter(([, s]) => s.status === "refused").length;
   box.textContent = `За весь час: пошуків ${runs.length} / знайдено ${found} / Apify ${fmtUsd(usd)} / `
     + `написав ${wrote} / відповіли ${rep} (${pct(rep, wrote)}%) / відмов ${refused} / клієнтів ${clients}`;
 }
@@ -1067,7 +1241,7 @@ $("#btn-settings").addEventListener("click", () => { $("#token").value = token()
 $("#form-settings").addEventListener("submit", () => { store(TOKEN_KEY, $("#token").value.trim() || null); loadAll().then(resumeRun); });
 $("#btn-logout").addEventListener("click", () => {
   store(TOKEN_KEY, null); $("#token").value = "";
-  Object.assign(state, { leads: {}, status: {}, sent: { log: [] }, runs: [], insight: null, lastRun: null });
+  Object.assign(state, { leads: {}, status: {}, sent: { log: [] }, runs: [], insight: null, lastRun: null, tg: {}, tgRuns: [] });
   render(); notice("Токен видалено.");
 });
 $("#btn-parse").addEventListener("click", startParse);
@@ -1083,6 +1257,25 @@ document.querySelector(".filters").addEventListener("click", (e) => {
   render();
 });
 $("#q").addEventListener("input", () => { clearTimeout(render.q); render.q = setTimeout(render, 150); });
+document.querySelector(".source").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-src]");
+  if (!b) return;
+  state.src = b.dataset.src === "tg" ? "tg" : "ig";
+  store(SRC_KEY, state.src);
+  render();
+});
+$("#tg-types").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-t]");
+  if (!b) return;
+  store(TGTYPE_KEY, b.dataset.t === "all" ? null : b.dataset.t);
+  render();
+});
+{
+  state.src = store(SRC_KEY) === "tg" ? "tg" : "ig";
+  const w = $("#tg-weak");
+  w.checked = store(TGWEAK_KEY) === "1";
+  w.addEventListener("change", () => { store(TGWEAK_KEY, w.checked ? "1" : null); render(); });
+}
 {
   const c = $("#count"); const out = $("#count-out");
   const saved = parseInt(store(COUNT_KEY), 10);
