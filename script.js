@@ -22,6 +22,7 @@ const state = {
   runs: [], insight: null, nicheNames: {}, runId: null, ringMax: 0,
   tg: {}, tgRuns: [], src: "ig", tgMin: 40,
   gm: {}, gmRuns: [], gmMin: 40,
+  manualEmails: {}, emailTexts: {}, emailPending: new Set(), emailPendingSince: {},
 };
 const VAR_KINDS = ["dm", "followup", "after_yes"];
 const VAR_KEY = "instaleads.var";
@@ -204,13 +205,14 @@ async function loadAll() {
   }
   notice("");
   try {
-    const [leads, status, sent, last, cfgText, mocks, texts, deleted, runsIdx, insight, tgLeads, tgRuns, gmLeads, gmRuns] = await Promise.all([
+    const [leads, status, sent, last, cfgText, mocks, texts, deleted, runsIdx, insight, tgLeads, tgRuns, gmLeads, gmRuns, manualEmails, emailTexts] = await Promise.all([
       readJson("data/leads.json", {}), readJson("data/status.json", {}), readJson("data/sent.json", { log: [] }),
       readJson("data/last_run.json", null), readText("config.yaml"), readOverlays("mockups"), readOverlays("texts"),
       readJson("data/deleted.json", { cleared_before: null, ids: {} }), readJson("data/runs_index.json", null),
       readLatestInsight().catch(() => null),
       readJson("data/tg_leads.json", {}), readJson("data/tg_runs.json", { runs: [] }),
       readJson("data/maps_leads.json", {}), readJson("data/maps_runs.json", { runs: [] }),
+      readJson("data/manual_emails.json", {}), readOverlays("email_texts"),
     ]);
     state.leads = leads.data || {};
     for (const ov of mocks) {           // накладки від workflow mockup
@@ -234,6 +236,13 @@ async function loadAll() {
     state.tgRuns = Array.isArray(tgRuns.data?.runs) ? tgRuns.data.runs : [];
     state.gm = gmLeads.data || {};
     state.gmRuns = Array.isArray(gmRuns.data?.runs) ? gmRuns.data.runs : [];
+    state.manualEmails = manualEmails.data || {};
+    state.emailTexts = {};
+    for (const t of emailTexts) {
+      state.emailTexts[t.id] = t;
+      // новий лист від workflow: «пишеться» більше не показуємо
+      if (state.emailPending.has(t.id) && t.created_at && new Date(t.created_at) > new Date(state.emailPendingSince[t.id] || 0)) state.emailPending.delete(t.id);
+    }
     render();
   } catch (e) {
     notice(e.message);
@@ -646,10 +655,107 @@ function openGm(id) {
       ${l.maps_url ? a(l.maps_url, ICON.pin, "На карті") : ""}
       ${copyBtn(l.phone, "Копіювати номер")}
     </div>
+    ${emailBlock(id, l)}
     ${statusBlock(id)}
   `;
   bindStatus(id);
+  bindEmail(id);
   if (!$("#dlg-lead").open) $("#dlg-lead").showModal();
+}
+
+/* ---------------------------------------------------------------- ручний email (tmp/plans/manual-email.md)
+   Володя вписує адресу, яку бізнес сам опублікував → data/manual_emails.json → workflow email_text.yml пише лист
+   (Claude) → data/email_texts/<id>.json → «Відправити» (після «Ок») → наявна черга send.yml. */
+const EMAIL_RE = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,24}$/;
+function emailBlock(id, l) {
+  if (isTg(id)) return "";
+  const m = state.manualEmails[id];
+  if (!isGm(id) && l.contacts?.email && !m) return "";   // адреса з біо: свій блок «Лист» вище
+  const t = state.emailTexts[id];
+  const sent = sentFor(id);
+  const form = (label) => `
+    <label class="small muted" for="em-input">${label}</label>
+    <div class="email-row">
+      <input type="email" id="em-input" class="search" inputmode="email" autocomplete="off" spellcheck="false"
+             placeholder="адреса, яку бізнес сам опублікував" value="${esc(m?.email || "")}">
+      <button class="ghost" type="button" id="em-save">Зберегти</button>
+    </div>`;
+  let body;
+  if (!m) {
+    body = form("Знайшов пошту бізнесу (сторіс, Facebook, відповідь у дірект)? Впиши, і Claude напише лист.");
+  } else if (state.emailPending.has(id) || !t) {
+    const old = m.ts && Date.now() - new Date(m.ts).getTime() > 10 * 60 * 1000;
+    body = `<p class="small">Адреса: ${esc(m.email)}</p>
+      <p class="small muted">Лист пишеться, онови сторінку за 3-5 хвилин.</p>
+      ${old && !state.emailPending.has(id) ? '<button class="ghost" type="button" id="em-regen">Написати ще раз</button>' : ""}`;
+  } else if (t.needs_review) {
+    body = `<p class="small">Адреса: ${esc(m.email)}</p>
+      <p class="warn small">Лист не пройшов перевірку: ${esc((t.review_notes || []).join("; "))}</p>
+      ${t.body ? `<p class="small muted">Тема: ${esc(t.subject)}</p><pre class="msg">${esc(t.body)}</pre>` : ""}
+      <button class="ghost" type="button" id="em-regen">Написати ще раз</button>`;
+  } else {
+    body = `<p class="small">Адреса: ${esc(m.email)}</p>
+      <p class="small muted">Тема: ${esc(t.subject)}</p>
+      <pre class="msg">${esc(t.body)}</pre>
+      <p class="small muted">Підпис і рядок відписки додаються автоматично.</p>
+      ${sent ? `<p class="small">Надіслано ${esc(new Date(sent.ts).toLocaleString("uk-UA"))} на ${esc(sent.to)}</p>`
+        : `<div class="links">
+            <button class="primary" type="button" id="em-send">Відправити</button>
+            <button class="ghost" type="button" id="em-regen">Написати інакше</button>
+          </div>`}
+      ${mailErr(id) ? `<p class="warn small">Лист не пішов: ${esc(mailErr(id))}</p>` : ""}`;
+  }
+  const change = m && !sent ? `<details class="small"><summary>Змінити адресу</summary>${form("Нова адреса")}</details>` : "";
+  return `<h4>Email</h4>${body}${change}`;
+}
+function bindEmail(id) {
+  const save = $("#em-save");
+  if (save) save.addEventListener("click", () => saveManualEmail(id));
+  const inp = $("#em-input");
+  if (inp) inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); saveManualEmail(id); } });
+  const regen = $("#em-regen");
+  if (regen) regen.addEventListener("click", () => requestEmailText(id));
+  const send = $("#em-send");
+  if (send) send.addEventListener("click", () => sendOne(id));
+}
+async function saveManualEmail(id) {
+  const v = ($("#em-input")?.value || "").trim().toLowerCase();
+  if (!EMAIL_RE.test(v)) { toast("Це не схоже на email"); return; }
+  const btn = $("#em-save");
+  if (btn) btn.disabled = true;
+  try {
+    state.manualEmails = await writeJson("data/manual_emails.json", {}, (d) => {
+      d[id] = { email: v, ts: new Date().toISOString() };
+      return d;
+    }, `manual email: ${id}`);
+    const t = state.emailTexts[id];
+    if (!t || t.needs_review) await requestEmailText(id, { reopen: false });
+    else toast("Адресу змінено, лист той самий");
+  } catch (e) { toast(e.message); }
+  openLead(id);
+}
+async function requestEmailText(id, { reopen = true } = {}) {
+  try {
+    state.emailPending.add(id);
+    state.emailPendingSince[id] = new Date().toISOString();
+    if (reopen) openLead(id);
+    await dispatch("email_text.yml", { id });
+    toast("Лист пишеться, онови сторінку за 3-5 хвилин");
+  } catch (e) {
+    state.emailPending.delete(id);
+    if (reopen) openLead(id);
+    toast(e.message);
+  }
+}
+async function sendOne(id) {
+  const m = state.manualEmails[id];
+  if (!m) return;
+  const left = Math.max(0, state.emailLimit - sentToday());
+  const when = left ? "Піде зараз." : "Сьогоднішній ліміт вичерпано, піде завтра вранці.";
+  if (!(await confirmBox("Відправити лист?", `На ${m.email}. Сьогодні надіслано ${sentToday()} з ${state.emailLimit}. ${when}`, "Так, відправити"))) return;
+  try {
+    await requestSend([id]);
+  } catch (e) { toast(e.message); }
 }
 
 /* Блок «Статус» вікна ліда: спільний для Instagram і Telegram. */
@@ -866,6 +972,7 @@ function openLead(id) {
     <h4>Фолоуап (через ${FOLLOWUP_DAYS} дні без відповіді)</h4>
     ${textBlock(l, "followup")}
     ${mail}
+    ${emailBlock(id, l)}
     <h4>Макет</h4>
     ${mock}
     ${statusBlock(id)}
@@ -874,6 +981,7 @@ function openLead(id) {
     <table class="bd"><tbody>${rows}</tbody></table>
   `;
   bindStatus(id);
+  bindEmail(id);
   const mb = $("#btn-mockup");
   if (mb) mb.addEventListener("click", () => requestMockup(id));
   if (!$("#dlg-lead").open) $("#dlg-lead").showModal();
@@ -1201,6 +1309,13 @@ async function goSend() {
   const btn = $("#btn-send-go");
   btn.disabled = true;
   try {
+    await requestSend(ids, () => { $("#dlg-send").close(); state.picked.clear(); render(); });
+  } catch (e) { toast(e.message); }
+  btn.disabled = false;
+}
+/* Запит на розсилку (кнопка «Надіслати обрані» або «Відправити» в картці): файл у data/email_requests + send.yml. */
+async function requestSend(ids, after) {
+  {   // помилки ловить той, хто викликав (goSend / sendOne)
     // запит лежить у файлі: навіть якщо GitHub скасує запуск у черзі, наступний запуск або cron його підхопить
     const name = `${new Date().toISOString().replace(/[:.]/g, "-")}-${Math.random().toString(36).slice(2, 8)}.json`;
     await gh(repoPath(`/contents/data/email_requests/${name}`), {
@@ -1208,10 +1323,8 @@ async function goSend() {
       body: JSON.stringify({ message: `email request: ${ids.length}`, content: b64encode(JSON.stringify({ ids, ts: new Date().toISOString() }) + "\n"), branch: CFG.branch }),
     });
     const { id } = await dispatch("send.yml", {});
-    $("#dlg-send").close();
-    state.picked.clear();
-    render();
-    toast("Розсилку запущено. Між листами пауза 1-2 хвилини.");
+    if (after) after();
+    toast(ids.length > 1 ? "Розсилку запущено. Між листами пауза 1-2 хвилини." : "Лист поставлено в чергу, статус оновиться сам");
     if (id) {
       const poll = setInterval(async () => {
         try {
@@ -1224,8 +1337,7 @@ async function goSend() {
         } catch (_) { /* наступна спроба */ }
       }, 20000);
     }
-  } catch (e) { toast(e.message); }
-  btn.disabled = false;
+  }
 }
 
 /* ---------------------------------------------------------------- калібрування */

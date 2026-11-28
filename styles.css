@@ -230,3 +230,9 @@ body:not([data-src="gm"]) .gm-only { display: none !important; }
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
   overflow-wrap: anywhere;
 }
+
+/* ---------------------------------------------------------------- ручний email у картці ліда */
+.email-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 12px; }
+.email-row input { flex: 1 1 220px; min-width: 0; }
+details.small { margin: 8px 0; }
+details.small summary { cursor: pointer; color: var(--muted); }
