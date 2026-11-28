@@ -19,6 +19,7 @@
   <div class="source" role="group" aria-label="Джерело лідів">
     <button type="button" class="fchip" data-src="ig" aria-pressed="true">Instagram</button>
     <button type="button" class="fchip" data-src="tg" aria-pressed="false">Telegram</button>
+    <button type="button" class="fchip" data-src="gm" aria-pressed="false">Google Maps</button>
   </div>
 
   <section class="control ig-only" aria-label="Пошук">
@@ -44,6 +45,7 @@
   </section>
 
   <section class="tg-info tg-only" id="tg-info" aria-label="Збір з Telegram" aria-live="polite"></section>
+  <section class="tg-info gm-only" id="gm-info" aria-label="Збір з Google Maps" aria-live="polite"></section>
 
   <section class="actions" aria-label="Дії">
     <button class="ghost ig-only" id="btn-history" type="button" aria-haspopup="dialog">Історія пошуків</button>
@@ -71,6 +73,7 @@
       <button type="button" class="fchip" data-t="bot" aria-pressed="false">Боти</button>
     </div>
     <label class="switch tg-only"><input type="checkbox" id="tg-weak"> Показати слабкі (менше 40)</label>
+    <label class="switch gm-only"><input type="checkbox" id="gm-weak"> Показати слабкі (менше 40)</label>
     <span class="muted small" id="counter" aria-live="polite"></span>
   </section>
 

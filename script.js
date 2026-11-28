@@ -21,6 +21,7 @@ const state = {
   deleted: { cleared_before: null, ids: {} }, pendingDel: new Set(), delTimer: null,
   runs: [], insight: null, nicheNames: {}, runId: null, ringMax: 0,
   tg: {}, tgRuns: [], src: "ig", tgMin: 40,
+  gm: {}, gmRuns: [], gmMin: 40,
 };
 const VAR_KINDS = ["dm", "followup", "after_yes"];
 const VAR_KEY = "instaleads.var";
@@ -33,11 +34,14 @@ const UNDO_MS = 5000;
 const SRC_KEY = "instaleads.src";
 const TGTYPE_KEY = "instaleads.tgtype";
 const TGWEAK_KEY = "instaleads.tgweak";
+const GMWEAK_KEY = "instaleads.gmweak";
+const SOURCES = ["ig", "tg", "gm"];
 const TG_TYPE = { site: "Замовлення сайту", vacancy: "Вакансія", bot: "Бот / автоматизація" };
 const YNU = { yes: "так", no: "ні", unknown: "невідомо" };
 const isTg = (id) => String(id || "").startsWith("tg:");
-/* Лід за id з потрібного джерела: Instagram у state.leads, Telegram у state.tg. */
-const leadById = (id) => (isTg(id) ? state.tg[id] : state.leads[id]);
+const isGm = (id) => String(id || "").startsWith("gm:");
+/* Лід за id з потрібного джерела: Instagram у state.leads, Telegram у state.tg, Google Maps у state.gm. */
+const leadById = (id) => (isTg(id) ? state.tg[id] : isGm(id) ? state.gm[id] : state.leads[id]);
 const leadName = (l) => (isTg(l.id) ? (l.title || l.channel_title || "Telegram-пост") : l.name);
 
 /* ---------------------------------------------------------------- утиліти */
@@ -200,12 +204,13 @@ async function loadAll() {
   }
   notice("");
   try {
-    const [leads, status, sent, last, cfgText, mocks, texts, deleted, runsIdx, insight, tgLeads, tgRuns] = await Promise.all([
+    const [leads, status, sent, last, cfgText, mocks, texts, deleted, runsIdx, insight, tgLeads, tgRuns, gmLeads, gmRuns] = await Promise.all([
       readJson("data/leads.json", {}), readJson("data/status.json", {}), readJson("data/sent.json", { log: [] }),
       readJson("data/last_run.json", null), readText("config.yaml"), readOverlays("mockups"), readOverlays("texts"),
       readJson("data/deleted.json", { cleared_before: null, ids: {} }), readJson("data/runs_index.json", null),
       readLatestInsight().catch(() => null),
       readJson("data/tg_leads.json", {}), readJson("data/tg_runs.json", { runs: [] }),
+      readJson("data/maps_leads.json", {}), readJson("data/maps_runs.json", { runs: [] }),
     ]);
     state.leads = leads.data || {};
     for (const ov of mocks) {           // накладки від workflow mockup
@@ -219,6 +224,7 @@ async function loadAll() {
     state.emailLimit = parseLimit(cfgText || "");
     state.nicheNames = parseNiches(cfgText || "");
     { const m = (cfgText || "").match(/^\s*min_panel_score:\s*(\d+)/m); state.tgMin = m ? +m[1] : 40; }
+    { const m = (cfgText || "").match(/^maps:[\s\S]*?^\s+min_panel_score:\s*(\d+)/m); state.gmMin = m ? +m[1] : 40; }
     state.deleted = { cleared_before: null, ids: {}, ...(deleted.data || {}) };
     // до першого пошуку з новим merge.py індексу ще немає: показуємо хоча б останній пошук
     state.runs = (runsIdx.data && Array.isArray(runsIdx.data.runs)) ? runsIdx.data.runs
@@ -226,6 +232,8 @@ async function loadAll() {
     state.insight = insight;
     state.tg = tgLeads.data || {};
     state.tgRuns = Array.isArray(tgRuns.data?.runs) ? tgRuns.data.runs : [];
+    state.gm = gmLeads.data || {};
+    state.gmRuns = Array.isArray(gmRuns.data?.runs) ? gmRuns.data.runs : [];
     render();
   } catch (e) {
     notice(e.message);
@@ -253,6 +261,10 @@ function isDeleted(l) {
   if (isTg(l.id)) {   // «Очистити все» на вкладці Telegram пише своє поле, як is_tg_deleted у tg_merge.py
     const found = new Date(l.found_at || NaN);
     return !!d.tg_cleared_before && !isNaN(found) && found <= new Date(d.tg_cleared_before);
+  }
+  if (isGm(l.id)) {   // своє поле для вкладки Google Maps, як is_gm_deleted у scripts/maps/collect.py
+    const found = new Date(l.found_at || NaN);
+    return !!d.gm_cleared_before && !isNaN(found) && found <= new Date(d.gm_cleared_before);
   }
   if (!d.cleared_before) return false;
   const found = new Date(l.found_at || NaN);
@@ -319,6 +331,7 @@ const ICON = {
   copy: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>',
   open: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
   x: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+  pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>',
 };
 const CH_NAME = { instagram: "Instagram", telegram: "Telegram", whatsapp: "WhatsApp", viber: "Viber", phone: "Телефон", email: "Email" };
 function chLink(ch, v) {
@@ -364,6 +377,7 @@ function renderFilterChips() {
 }
 
 function render() {
+  if (state.src === "gm") { renderGm(); return; }
   const tg = state.src === "tg";
   document.body.dataset.src = state.src;
   document.querySelectorAll(".source .fchip").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.src === state.src)));
@@ -516,6 +530,122 @@ function openTg(id) {
     ${l.reply ? `<pre class="msg">${esc(l.reply)}</pre><div class="links">${copyBtn(l.reply, "Копіювати")}</div>` : '<p class="small muted">Тексту немає.</p>'}
     <h4>Пост</h4>
     <pre class="msg">${esc(l.text || "")}</pre>
+    ${statusBlock(id)}
+  `;
+  bindStatus(id);
+  if (!$("#dlg-lead").open) $("#dlg-lead").showModal();
+}
+
+/* ---------------------------------------------------------------- Google Maps */
+const MONTHS_UK = ["січень", "лютий", "березень", "квітень", "травень", "червень", "липень", "серпень", "вересень", "жовтень", "листопад", "грудень"];
+function monthUk(ym) {
+  const m = /^(\d{4})-(\d{2})$/.exec(ym || "");
+  return m ? `${MONTHS_UK[+m[2] - 1]} ${m[1]}` : "невідомо";
+}
+const gmTier = (s) => (s >= 80 ? "гарячий" : s >= 60 ? "теплий" : s >= state.gmMin ? "звичайний" : "слабкий");
+const ratingUk = (r) => (r == null ? "" : String(r).replace(".", ","));
+const reviewsUk = (n) => {
+  const k = n % 10, h = n % 100;
+  return `${n} ${k === 1 && h !== 11 ? "відгук" : k >= 2 && k <= 4 && (h < 12 || h > 14) ? "відгуки" : "відгуків"}`;
+};
+function gmSort(list) {
+  return [...list].sort((a, b) => (b.score || 0) - (a.score || 0) || new Date(b.found_at) - new Date(a.found_at));
+}
+function matchGm(l, q) {
+  if (!$("#gm-weak").checked && (l.score || 0) < state.gmMin) return false;
+  if (!q) return true;
+  return [l.name, l.city, l.category, l.address, l.phone, l.instagram, state.nicheNames[l.niche]].some((x) => norm(x).includes(q));
+}
+function renderGm() {
+  document.body.dataset.src = "gm";
+  document.querySelectorAll(".source .fchip").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.src === "gm")));
+  const f = getFilter();
+  const q = norm($("#q").value).replace(/^@/, "");
+  const all = gmSort(Object.values(state.gm).filter(isVisible));
+  const list = all.filter((l) => matchFilter(l, f) && matchGm(l, q));
+  renderFilterChips();
+  $("#counter").textContent = `Показано ${list.length} з ${all.length}`;
+  $("#btn-clear").disabled = !all.length;
+  $("#sendbar").hidden = true;
+  $("#last-run").textContent = "";
+  const grid = $("#grid");
+  grid.innerHTML = !all.length
+    ? '<p class="muted">Бізнесів з Google Maps ще немає. Натисни іконку «InstaLeads Maps» на маку.</p>'
+    : !list.length ? '<p class="muted">Нічого не знайдено. Зміни пошук або фільтр.</p>' : "";
+  for (const l of list) grid.appendChild(gmCard(l));
+  renderGmInfo();
+}
+function renderGmInfo() {
+  const r = state.gmRuns[state.gmRuns.length - 1];
+  const rej = r && r.rejected ? Object.values(r.rejected).reduce((a, b) => a + b, 0) : 0;
+  $("#gm-info").innerHTML = (r
+    ? `<p>Останній збір: ${esc(new Date(r.run_id).toLocaleString("uk-UA"))} / пар ${esc(r.pairs)} / відкрито карток ${esc(r.opened)} / нових ${esc(r.found)} / відсіяно ${esc(rej)} / ${esc(String(r.minutes ?? "").replace(".", ","))} хв${r.stopped ? ` / стоп: ${esc(r.stopped)}` : ""}</p>`
+    : "")
+    + '<p class="small muted">Збір запускається іконкою «InstaLeads Maps» на маку. «Новий» означає, що найстаріший відгук молодший за 12 місяців.</p>';
+  $("#gm-weak").parentElement.lastChild.textContent = ` Показати слабкі (менше ${state.gmMin})`;
+}
+function gmCard(l) {
+  const st = effectiveStatus(l.id);
+  const el = document.createElement("article");
+  el.className = "card" + (needsFollowup(l.id) ? " followup" : "") + (st && ["refused", "client"].includes(st.code) ? " closed" : "");
+  const tier = gmTier(l.score || 0);
+  el.innerHTML = `
+    <button class="card-open" type="button" aria-label="Відкрити ${esc(l.name)}"></button>
+    <div class="card-top">
+      <div>
+        <h3>${esc(l.name)}</h3>
+        <div class="handle">${esc(l.category || state.nicheNames[l.niche] || l.niche)} / ${esc(l.city)}</div>
+      </div>
+      <div class="score t-${esc(tier)}">${esc(l.score)}<small>${esc(tier)}</small></div>
+    </div>
+    <p class="excerpt">Рейтинг ${esc(ratingUk(l.rating))}, ${esc(reviewsUk(l.reviews || 0))}. Відкрився приблизно: ${esc(monthUk(l.opened_approx))}</p>
+    <div class="chips">
+      <span class="chip">${esc(state.nicheNames[l.niche] || l.niche)}</span>
+      ${st ? `<span class="chip st">${esc(STATUS[st.code] || st.code)}${kyivParts(st.ts) ? ` / ${esc(whenShort(st.ts))}` : ""}</span>` : ""}
+      ${needsFollowup(l.id) ? '<span class="chip">Час для фолоуапу</span>' : ""}
+      <span class="channels" aria-label="Канали звʼязку">${ICON.phone}${l.phone_mobile ? ICON.viber : ""}${l.instagram ? ICON.instagram : ""}</span>
+    </div>
+    <div class="card-foot">
+      <span class="small muted">${esc(ago(l.found_at))}</span>
+      <button class="card-del" type="button" aria-label="Видалити ${esc(l.name)}">${ICON.x}</button>
+    </div>
+  `;
+  el.querySelector(".card-open").addEventListener("click", () => openLead(l.id));
+  el.querySelector(".card-del").addEventListener("click", () => deleteLead(l.id));
+  return el;
+}
+function openGm(id) {
+  const l = state.gm[id];
+  if (!l) return;
+  state.openId = id;
+  $("#lead-title").textContent = `${l.name} / ${l.score}`;
+  const kv = [
+    ["Що це", l.category || state.nicheNames[l.niche] || l.niche],
+    ["Місто", l.city],
+    ...(l.address ? [["Адреса", l.address]] : []),
+    ["Телефон", `${l.phone}${l.phone_mobile ? " (мобільний)" : ""}`],
+    ["Рейтинг", `${ratingUk(l.rating)}, ${reviewsUk(l.reviews || 0)}`],
+    ["Відкрився", `приблизно ${monthUk(l.opened_approx)} (найстаріший відгук ${Math.round(l.oldest_review_months || 0)} міс. тому)`],
+    ["Сайт", "немає"],
+    ["Оцінка", `${l.score}, ${gmTier(l.score || 0)}`],
+    ["Знайдено", `${whenLong(l.found_at) || ""} (${ago(l.found_at)})`],
+  ].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+  const a = (href, icon, label) => {
+    const h = safeHref(href);
+    return `<a href="${esc(h)}"${h.startsWith("https") ? ' target="_blank" rel="noopener"' : ""}>${icon}${esc(label)}</a>`;
+  };
+  $("#lead-body").innerHTML = `
+    <dl class="kv">${kv}</dl>
+    <h4>Чому такий бал</h4>
+    <p>${esc(l.why || "")}</p>
+    <h4>Звʼязатися</h4>
+    <div class="links">
+      ${a(chLink("phone", l.phone), ICON.phone, "Зателефонувати")}
+      ${l.phone_mobile ? a(chLink("viber", l.phone), ICON.viber, "Viber") : ""}
+      ${l.instagram ? a(chLink("instagram", l.instagram), ICON.instagram, "@" + l.instagram) : ""}
+      ${l.maps_url ? a(l.maps_url, ICON.pin, "На карті") : ""}
+      ${copyBtn(l.phone, "Копіювати номер")}
+    </div>
     ${statusBlock(id)}
   `;
   bindStatus(id);
@@ -688,6 +818,7 @@ async function requestRegen(id) {
 
 function openLead(id) {
   if (isTg(id)) { openTg(id); return; }
+  if (isGm(id)) { openGm(id); return; }
   const l = state.leads[id];
   if (!l) return;
   state.openId = id;
@@ -859,6 +990,7 @@ async function flushDeletes() {
 
 async function clearAll() {
   if (state.src === "tg") { clearTg(); return; }
+  if (state.src === "gm") { clearGm(); return; }
   const n = Object.values(state.leads).filter(isVisible).length;
   if (!n) return;
   // завжди з підтвердженням, галочка «без підтвердження» стосується тільки хрестика
@@ -882,6 +1014,19 @@ async function clearTg() {
     await saveDeleted((d) => { d.tg_cleared_before = new Date().toISOString(); }, `clear telegram: ${n}`);
     render();
     toast("Telegram очищено");
+  } catch (e) { toast(e.message); }
+}
+
+/* «Очистити все» на вкладці Google Maps: своє поле gm_cleared_before, інші вкладки не зачіпає. */
+async function clearGm() {
+  const n = Object.values(state.gm).filter(isVisible).length;
+  if (!n) return;
+  if (!(await confirmBox("Очистити Google Maps?", `Прибрати ${n} бізнесів з панелі? Їх більше не покажемо і не шукатимемо. Статуси лишаться.`, "Так, очистити"))) return;
+  try {
+    clearTimeout(state.delTimer); state.pendingDel.clear();
+    await saveDeleted((d) => { d.gm_cleared_before = new Date().toISOString(); }, `clear maps: ${n}`);
+    render();
+    toast("Google Maps очищено");
   } catch (e) { toast(e.message); }
 }
 
@@ -1241,7 +1386,7 @@ $("#btn-settings").addEventListener("click", () => { $("#token").value = token()
 $("#form-settings").addEventListener("submit", () => { store(TOKEN_KEY, $("#token").value.trim() || null); loadAll().then(resumeRun); });
 $("#btn-logout").addEventListener("click", () => {
   store(TOKEN_KEY, null); $("#token").value = "";
-  Object.assign(state, { leads: {}, status: {}, sent: { log: [] }, runs: [], insight: null, lastRun: null, tg: {}, tgRuns: [] });
+  Object.assign(state, { leads: {}, status: {}, sent: { log: [] }, runs: [], insight: null, lastRun: null, tg: {}, tgRuns: [], gm: {}, gmRuns: [] });
   render(); notice("Токен видалено.");
 });
 $("#btn-parse").addEventListener("click", startParse);
@@ -1260,7 +1405,7 @@ $("#q").addEventListener("input", () => { clearTimeout(render.q); render.q = set
 document.querySelector(".source").addEventListener("click", (e) => {
   const b = e.target.closest("[data-src]");
   if (!b) return;
-  state.src = b.dataset.src === "tg" ? "tg" : "ig";
+  state.src = SOURCES.includes(b.dataset.src) ? b.dataset.src : "ig";
   store(SRC_KEY, state.src);
   render();
 });
@@ -1271,10 +1416,13 @@ $("#tg-types").addEventListener("click", (e) => {
   render();
 });
 {
-  state.src = store(SRC_KEY) === "tg" ? "tg" : "ig";
+  state.src = SOURCES.includes(store(SRC_KEY)) ? store(SRC_KEY) : "ig";
   const w = $("#tg-weak");
   w.checked = store(TGWEAK_KEY) === "1";
   w.addEventListener("change", () => { store(TGWEAK_KEY, w.checked ? "1" : null); render(); });
+  const gw = $("#gm-weak");
+  gw.checked = store(GMWEAK_KEY) === "1";
+  gw.addEventListener("change", () => { store(GMWEAK_KEY, gw.checked ? "1" : null); render(); });
 }
 {
   const c = $("#count"); const out = $("#count-out");

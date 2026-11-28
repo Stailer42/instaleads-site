@@ -218,10 +218,11 @@ table.hist tfoot td { font-weight: 600; border-bottom: 0; }
 
 .var-count { align-self: center; margin-left: auto; }
 
-/* ---------------------------------------------------------------- джерело: Instagram / Telegram */
-.source { display: flex; gap: 6px; margin: 0 0 16px; }
-body[data-src="tg"] .ig-only { display: none !important; }
+/* ---------------------------------------------------------------- джерело: Instagram / Telegram / Google Maps */
+.source { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
+body[data-src="tg"] .ig-only, body[data-src="gm"] .ig-only { display: none !important; }
 body:not([data-src="tg"]) .tg-only { display: none !important; }
+body:not([data-src="gm"]) .gm-only { display: none !important; }
 .tg-info { margin: 0 0 16px; }
 .tg-info p { margin: 0 0 4px; max-width: 62ch; }
 .excerpt {
