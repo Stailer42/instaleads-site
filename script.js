@@ -243,6 +243,7 @@ async function loadAll() {
       // новий лист від workflow: «пишеться» більше не показуємо
       if (state.emailPending.has(t.id) && t.created_at && new Date(t.created_at) > new Date(state.emailPendingSince[t.id] || 0)) state.emailPending.delete(t.id);
     }
+    if (!state.loadedOnce) { state.loadedOnce = true; state.enterNext = true; }   // збірка карток (M3) тільки при першому завантаженні
     render();
   } catch (e) {
     notice(e.message);
@@ -415,6 +416,7 @@ function render() {
   if (tg) {
     $("#sendbar").hidden = true;
     renderTgInfo();
+    afterRender();
     return;
   }
   const lr = state.lastRun;
@@ -426,6 +428,7 @@ function render() {
   renderWhen();
   renderAllTime();
   renderInsight();
+  afterRender();
 }
 
 /* ---------------------------------------------------------------- Telegram */
@@ -495,7 +498,7 @@ function tgCard(l) {
       ${st ? `<span class="chip st">${esc(STATUS[st.code] || st.code)}${kyivParts(st.ts) ? ` / ${esc(whenShort(st.ts))}` : ""}</span>` : ""}
       ${l.needs_review ? '<span class="chip warn">Перевірити текст</span>' : ""}
       ${needsFollowup(l.id) ? '<span class="chip">Час для фолоуапу</span>' : ""}
-      ${l.author ? `<span class="channels" aria-label="Є автор у Telegram">${ICON.telegram}</span>` : ""}
+      ${l.author ? `<span class="channels" role="img" aria-label="Є автор у Telegram">${ICON.telegram}</span>` : ""}
     </div>
     <div class="card-foot">
       <span></span>
@@ -583,6 +586,7 @@ function renderGm() {
     : !list.length ? '<p class="muted">Нічого не знайдено. Зміни пошук або фільтр.</p>' : "";
   for (const l of list) grid.appendChild(gmCard(l));
   renderGmInfo();
+  afterRender();
 }
 function renderGmInfo() {
   const r = state.gmRuns[state.gmRuns.length - 1];
@@ -612,7 +616,7 @@ function gmCard(l) {
       <span class="chip">${esc(state.nicheNames[l.niche] || l.niche)}</span>
       ${st ? `<span class="chip st">${esc(STATUS[st.code] || st.code)}${kyivParts(st.ts) ? ` / ${esc(whenShort(st.ts))}` : ""}</span>` : ""}
       ${needsFollowup(l.id) ? '<span class="chip">Час для фолоуапу</span>' : ""}
-      <span class="channels" aria-label="Канали звʼязку">${ICON.phone}${l.phone_mobile ? ICON.viber : ""}${l.instagram ? ICON.instagram : ""}</span>
+      <span class="channels" role="img" aria-label="Канали звʼязку">${ICON.phone}${l.phone_mobile ? ICON.viber : ""}${l.instagram ? ICON.instagram : ""}</span>
     </div>
     <div class="card-foot">
       <span class="small muted">${esc(ago(l.found_at))}</span>
@@ -796,7 +800,7 @@ function card(l) {
       ${l.mockup_url ? '<span class="chip">Є макет</span>' : ""}
       ${l.needs_review ? '<span class="chip warn">Перевірити текст</span>' : ""}
       ${needsFollowup(l.id) ? '<span class="chip">Час для фолоуапу</span>' : ""}
-      <span class="channels" aria-label="Канали: ${esc(ch.map((c) => CH_NAME[c] || c).join(", "))}">${ch.map((c) => ICON[c] || "").join("")}</span>
+      <span class="channels"${ch.length ? ` role="img" aria-label="Канали: ${esc(ch.map((c) => CH_NAME[c] || c).join(", "))}"` : ""}>${ch.map((c) => ICON[c] || "").join("")}</span>
     </div>
     <div class="card-foot">
       ${canMail ? `<label class="pick"><input type="checkbox" data-pick="${esc(l.id)}" ${state.picked.has(l.id) ? "checked" : ""}> Обрати для листа</label>` : "<span></span>"}
@@ -1459,6 +1463,151 @@ async function decideInsight(apply) {
   renderInsight();
 }
 
+/* ---------------------------------------------------------------- KPI-плитки і анімації (reel-motion M1-M4, M7) */
+const RM = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const INTRO_KEY = "instaleads.intro";
+const KPI_FILTER = { all: [], new: ["new"], followup: ["followup"], replied: ["replied"] };
+const motion = { built: false };
+
+/* Після кожного рендеру: цифри KPI, індикатори пігулок, збірка карток при першому завантаженні / зміні джерела. */
+function afterRender() {
+  renderKpi();
+  moveInds();
+  if (state.enterNext && motion.built) { state.enterNext = false; enterCards(0); }
+}
+
+function renderKpi() {
+  const pool = state.src === "tg" ? state.tg : state.src === "gm" ? state.gm : state.leads;
+  const all = Object.values(pool).filter(isVisible);
+  const n = {
+    all: all.length,
+    new: all.filter((l) => !effectiveStatus(l.id)).length,
+    followup: all.filter((l) => needsFollowup(l.id)).length,
+    replied: all.filter((l) => effectiveStatus(l.id)?.code === "replied").length,
+  };
+  const cur = [...getFilter()].sort().join();
+  document.querySelectorAll("[data-kpi]").forEach((b) => {
+    const k = b.dataset.kpi;
+    setNum(b.querySelector(".kpi__num"), n[k]);
+    b.setAttribute("aria-pressed", String([...KPI_FILTER[k]].sort().join() === cur));
+  });
+}
+function setNum(el, value) {
+  const v = String(value);
+  if (el.dataset.v === v) return;
+  el.dataset.v = v;
+  if (!motion.built || RM) el.textContent = v; else odometer(el, v);
+}
+
+/* M4a: кожна цифра крутиться своєю колонкою, справа наліво з кроком 60 мс. Фінал у .sr-only для читалок. */
+function odometer(el, target) {
+  el.textContent = "";
+  el.classList.add("odo");
+  const sr = document.createElement("span"); sr.className = "sr-only"; sr.textContent = target; el.append(sr);
+  let k = 0;
+  [...target].reverse().forEach((ch) => {
+    const col = document.createElement("span"); col.setAttribute("aria-hidden", "true");
+    if (/\d/.test(ch)) {
+      col.className = "odo__col";
+      const strip = document.createElement("span"); strip.className = "odo__strip";
+      for (let r = 0; r < 2; r++) for (let d = 0; d < 10; d++) { const s = document.createElement("span"); s.textContent = d; strip.append(s); }
+      col.append(strip);
+      const n = 10 + +ch;
+      strip.animate([
+        { transform: "translateY(0)", filter: "blur(0)" },
+        { filter: "blur(1.5px)", offset: 0.4 },
+        { transform: `translateY(-${n}em)`, filter: "blur(0)" }],
+      { duration: 900, delay: k++ * 60, easing: "cubic-bezier(.22,1,.36,1)", fill: "forwards" });
+    } else col.textContent = ch;
+    el.prepend(col);
+  });
+}
+
+/* M7: індикатор їздить під активною кнопкою (нижня пігулка джерел, типи Telegram). */
+function moveInds() {
+  [[".dock", ".dock__ind"], ["#tg-types", ".seg__ind"]].forEach(([box, ind]) => {
+    const wrap = $(box); const i = wrap && $(ind, wrap);
+    const on = wrap && wrap.querySelector('.fchip[aria-pressed="true"]');
+    if (!i || !on || !on.offsetWidth) return;
+    const first = !wrap.classList.contains("ind-ready");
+    if (first) i.style.transition = "none";
+    i.style.setProperty("--x", on.offsetLeft + "px");
+    i.style.setProperty("--w", on.offsetWidth + "px");
+    if (first) { void i.offsetWidth; i.style.transition = ""; wrap.classList.add("ind-ready"); }
+  });
+}
+
+/* M3: картки з'являються по черзі (тільки перші 12, решта нижче екрана). */
+function enterCards(base) {
+  if (RM) return;
+  const g = $("#grid");
+  g.classList.remove("is-entering");
+  [...g.children].slice(0, 12).forEach((c, i) => c.style.setProperty("--d", `${base + i * 50}ms`));
+  void g.offsetWidth;
+  g.classList.add("is-entering");
+  clearTimeout(enterCards.t);
+  enterCards.t = setTimeout(() => g.classList.remove("is-entering"), base + 1400);
+}
+
+/* M3: збірка панелей скелет -> вміст, потім одометр KPI і картки. */
+function buildIn() {
+  const app = $("#app");
+  motion.built = true;
+  if (RM) { app.classList.add("is-built", "is-settled"); state.enterNext = false; return; }
+  const panels = [...app.querySelectorAll(".panel")].filter((p) => p.getClientRects().length);
+  panels.forEach((p, n) => {
+    p.style.setProperty("--d", `${n * 70}ms`);
+    [...p.children].forEach((c, i) => c.style.setProperty("--i", i));
+  });
+  app.classList.add("is-built");
+  setTimeout(() => app.classList.add("is-settled"), panels.length * 70 + 1400);
+  setTimeout(() => document.querySelectorAll(".kpi__num").forEach((el) => { if (+el.dataset.v) odometer(el, el.dataset.v); }), 500);
+  if (state.enterNext) { state.enterNext = false; enterCards(panels.length * 70); }
+}
+
+/* M1 + M2: лого малюється -> летить у хедер -> коло з точки лого відкриває панель. Раз за сесію, тап або Esc скіпає. */
+function motionStart() {
+  const root = document.documentElement;
+  clearTimeout(window.__introT);   // далі діє власний запобіжник нижче
+  if (RM || !root.classList.contains("intro-on")) { root.classList.remove("intro-on"); buildIn(); return; }
+  try { sessionStorage.setItem(INTRO_KEY, "1"); } catch (_) { /* без sessionStorage інтро буде щоразу, не страшно */ }
+  const intro = $("#intro"); const app = $("#app");
+  app.inert = true;
+  let done = false;
+  const onKey = (e) => { if (e.key === "Escape") finish(); };
+  function finish() {
+    if (done) return;
+    done = true;
+    removeEventListener("keydown", onKey);
+    app.inert = false;
+    root.classList.remove("intro-on");
+    app.classList.remove("is-revealed");
+    intro.remove();
+    buildIn();
+  }
+  addEventListener("keydown", onKey);
+  intro.addEventListener("pointerdown", finish);
+  setTimeout(finish, 3000);   // запобіжник: фонова вкладка може не дати transitionend
+  setTimeout(async () => {
+    if (done) return;
+    const logo = intro.querySelector(".intro__logo");
+    const a = logo.getBoundingClientRect(); const b = $(".brand__logo").getBoundingClientRect();
+    const dx = b.left + b.width / 2 - (a.left + a.width / 2);
+    const dy = b.top + b.height / 2 - (a.top + a.height / 2);
+    // центр кола ставимо заздалегідь, інакше він «їде» з дефолтних 40px разом з радіусом
+    app.style.setProperty("--rx", `${b.left + b.width / 2}px`);
+    app.style.setProperty("--ry", `${b.top + b.height / 2}px`);
+    intro.classList.add("is-flying");
+    try {
+      await logo.animate([{ transform: "none" }, { transform: `translate(${dx}px,${dy}px) scale(${b.width / a.width})` }],
+        { duration: 300, easing: "cubic-bezier(.65,0,.35,1)", fill: "forwards" }).finished;
+    } catch (_) { /* перервано скіпом */ }
+    if (done) return;
+    app.addEventListener("transitionend", (e) => { if (e.propertyName === "clip-path") finish(); });
+    app.classList.add("is-revealed");
+  }, 700);
+}
+
 /* ---------------------------------------------------------------- старт */
 document.addEventListener("click", (e) => {
   const close = e.target.closest("[data-close]");
@@ -1491,6 +1640,7 @@ document.querySelector(".source").addEventListener("click", (e) => {
   if (!b) return;
   state.src = SOURCES.includes(b.dataset.src) ? b.dataset.src : "ig";
   store(SRC_KEY, state.src);
+  state.enterNext = true;
   render();
 });
 $("#tg-types").addEventListener("click", (e) => {
@@ -1522,6 +1672,15 @@ $("#tg-types").addEventListener("click", (e) => {
 }
 $("#btn-send-open").addEventListener("click", openSend);
 $("#btn-send-go").addEventListener("click", goSend);
+$("#kpi").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-kpi]");
+  if (!b) return;
+  setFilter(new Set(b.getAttribute("aria-pressed") === "true" ? [] : KPI_FILTER[b.dataset.kpi]));
+  render();
+});
+addEventListener("resize", () => { clearTimeout(moveInds.t); moveInds.t = setTimeout(moveInds, 120); });
+if (document.fonts) document.fonts.ready.then(moveInds);
 
 render();
+motionStart();
 loadAll().then(resumeRun);

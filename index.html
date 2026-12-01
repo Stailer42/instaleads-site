@@ -4,58 +4,85 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#111214">
+<meta name="theme-color" content="#0b0b0c">
 <title>InstaLeads</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23d9603b'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='white' font-family='sans-serif'%3EL%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=7">
+<script>
+/* .js: приховані стартові стани анімацій діють тільки з JS. intro-on: інтро раз за сесію, не при reduced-motion;
+   запобіжник через 4 с знімає його, якщо script.js не завантажився. */
+(function (d) {
+  d.classList.add("js");
+  try {
+    if (!sessionStorage.getItem("instaleads.intro") && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      d.classList.add("intro-on");
+      window.__introT = setTimeout(function () { d.classList.remove("intro-on"); }, 4000);
+    }
+  } catch (e) { /* без sessionStorage просто без інтро */ }
+})(document.documentElement);
+</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23ff6a1a'/%3E%3Cpath d='M25 18v28h16' fill='none' stroke='%230b0b0c' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono&family=Onest:wght@300;400;500&display=swap">
+<link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
+<div class="intro" id="intro" aria-hidden="true">
+  <svg class="intro__logo" viewBox="0 0 48 48">
+    <path pathLength="1" d="M14 4h20a10 10 0 0 1 10 10v20a10 10 0 0 1-10 10H14A10 10 0 0 1 4 34V14A10 10 0 0 1 14 4Z"/>
+    <path pathLength="1" d="M19 14v20h11"/>
+  </svg>
+  <span class="intro__cap">InstaLeads</span>
+</div>
+
+<div class="app" id="app">
 <header class="bar">
-  <h1 class="brand">InstaLeads</h1>
+  <div class="brand">
+    <svg class="brand__logo" viewBox="0 0 48 48" aria-hidden="true">
+      <path d="M14 4h20a10 10 0 0 1 10 10v20a10 10 0 0 1-10 10H14A10 10 0 0 1 4 34V14A10 10 0 0 1 14 4Z"/>
+      <path d="M19 14v20h11"/>
+    </svg>
+    <h1>InstaLeads</h1>
+  </div>
   <button class="ghost" id="btn-settings" type="button" aria-haspopup="dialog">Налаштування</button>
 </header>
 
 <main class="wrap">
-  <div class="source" role="group" aria-label="Джерело лідів">
-    <button type="button" class="fchip" data-src="ig" aria-pressed="true">Instagram</button>
-    <button type="button" class="fchip" data-src="tg" aria-pressed="false">Telegram</button>
-    <button type="button" class="fchip" data-src="gm" aria-pressed="false">Google Maps</button>
+  <div class="hero">
+    <section class="control anchor panel ig-only" aria-label="Пошук">
+      <p class="label">Пошук в Instagram</p>
+      <div class="count">
+        <label for="count" class="count-label">Скільки бізнесів шукати <output id="count-out" for="count">20</output></label>
+        <input type="range" id="count" min="1" max="30" step="1" value="20">
+      </div>
+      <button class="primary big" id="btn-parse" type="button">Почати пошук</button>
+      <div class="timer">
+        <span id="timer">00:00</span>
+        <span id="run-status" class="muted" aria-live="polite">Готово до пошуку</span>
+      </div>
+      <div class="progress" id="progress" role="progressbar" aria-label="Прогрес пошуку"
+           aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
+        <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="ring-bg" cx="60" cy="60" r="52"/>
+          <circle class="ring-fg" id="ring-fg" cx="60" cy="60" r="52"/>
+        </svg>
+        <span class="ring-pct" id="ring-pct">0%</span>
+        <span class="small muted ring-label" id="ring-label"></span>
+      </div>
+      <p class="muted small" id="last-run"></p>
+    </section>
+
+    <section class="tg-info anchor panel tg-only" id="tg-info" aria-label="Збір з Telegram" aria-live="polite"></section>
+    <section class="tg-info anchor panel gm-only" id="gm-info" aria-label="Збір з Google Maps" aria-live="polite"></section>
+
+    <section class="kpi" id="kpi" aria-label="Коротко про лідів">
+      <button type="button" class="kpi__tile panel" data-kpi="all" aria-pressed="false"><span class="kpi__label">Лідів</span> <span class="kpi__num">0</span></button>
+      <button type="button" class="kpi__tile panel" data-kpi="new" aria-pressed="false"><span class="kpi__label">Нові</span> <span class="kpi__num">0</span></button>
+      <button type="button" class="kpi__tile panel" data-kpi="followup" aria-pressed="false"><span class="kpi__label">Фолоуап</span> <span class="kpi__num">0</span></button>
+      <button type="button" class="kpi__tile panel" data-kpi="replied" aria-pressed="false"><span class="kpi__label">Відповіли</span> <span class="kpi__num">0</span></button>
+    </section>
   </div>
 
-  <section class="control ig-only" aria-label="Пошук">
-    <div class="count">
-      <label for="count" class="count-label">Скільки бізнесів шукати <output id="count-out" for="count">20</output></label>
-      <input type="range" id="count" min="1" max="30" step="1" value="20">
-    </div>
-    <button class="primary big" id="btn-parse" type="button">Почати пошук</button>
-    <div class="timer">
-      <span id="timer">00:00</span>
-      <span id="run-status" class="muted" aria-live="polite">Готово до пошуку</span>
-    </div>
-    <div class="progress" id="progress" role="progressbar" aria-label="Прогрес пошуку"
-         aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
-      <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
-        <circle class="ring-bg" cx="60" cy="60" r="52"/>
-        <circle class="ring-fg" id="ring-fg" cx="60" cy="60" r="52"/>
-      </svg>
-      <span class="ring-pct" id="ring-pct">0%</span>
-      <span class="small muted ring-label" id="ring-label"></span>
-    </div>
-    <p class="muted small" id="last-run"></p>
-  </section>
-
-  <section class="tg-info tg-only" id="tg-info" aria-label="Збір з Telegram" aria-live="polite"></section>
-  <section class="tg-info gm-only" id="gm-info" aria-label="Збір з Google Maps" aria-live="polite"></section>
-
-  <section class="actions" aria-label="Дії">
-    <button class="ghost ig-only" id="btn-history" type="button" aria-haspopup="dialog">Історія пошуків</button>
-    <button class="ghost" id="btn-clear" type="button" aria-haspopup="dialog">Очистити все</button>
-    <label class="switch push"><input type="checkbox" id="no-confirm"> Видаляти без підтвердження</label>
-  </section>
-
-  <section class="insight ig-only" id="insight" aria-label="Висновки тижня" hidden></section>
-
-  <section class="tools" aria-label="Пошук і фільтри">
+  <section class="tools panel" aria-label="Пошук і фільтри">
     <input type="search" id="q" class="search" placeholder="Назва, @нік, місто або слово з поста" aria-label="Пошук за назвою, ніком, містом або текстом поста" autocomplete="off" spellcheck="false">
     <div class="filters" role="group" aria-label="Фільтр за статусом">
       <button type="button" class="fchip" data-f="all">Усі</button>
@@ -66,18 +93,30 @@
       <button type="button" class="fchip" data-f="refused" aria-pressed="false">Відмова</button>
       <button type="button" class="fchip" data-f="client" aria-pressed="false">Клієнт</button>
     </div>
-    <div class="filters tg-only" id="tg-types" role="group" aria-label="Фільтр за типом">
+    <div class="filters seg tg-only" id="tg-types" role="group" aria-label="Фільтр за типом">
+      <span class="seg__ind" aria-hidden="true"></span>
       <button type="button" class="fchip" data-t="all" aria-pressed="true">Усі типи</button>
       <button type="button" class="fchip" data-t="site" aria-pressed="false">Замовлення</button>
       <button type="button" class="fchip" data-t="vacancy" aria-pressed="false">Вакансії</button>
       <button type="button" class="fchip" data-t="bot" aria-pressed="false">Боти</button>
     </div>
-    <label class="switch tg-only"><input type="checkbox" id="tg-weak"> Показати слабкі (менше 40)</label>
-    <label class="switch gm-only"><input type="checkbox" id="gm-weak"> Показати слабкі (менше 40)</label>
-    <span class="muted small" id="counter" aria-live="polite"></span>
+    <div class="tools__row">
+      <label class="switch tg-only"><input type="checkbox" id="tg-weak"> Показати слабкі (менше 40)</label>
+      <label class="switch gm-only"><input type="checkbox" id="gm-weak"> Показати слабкі (менше 40)</label>
+      <span class="muted small" id="counter" aria-live="polite"></span>
+    </div>
   </section>
 
+  <section class="actions panel" aria-label="Дії">
+    <button class="ghost ig-only" id="btn-history" type="button" aria-haspopup="dialog">Історія пошуків</button>
+    <button class="ghost" id="btn-clear" type="button" aria-haspopup="dialog">Очистити все</button>
+    <label class="switch push"><input type="checkbox" id="no-confirm"> Видаляти без підтвердження</label>
+  </section>
+
+  <section class="insight ig-only" id="insight" aria-label="Висновки тижня" hidden></section>
+
   <p class="notice" id="notice" hidden></p>
+  <h2 class="sr-only">Ліди</h2>
   <div class="grid" id="grid"></div>
   <section class="stats ig-only" id="stats" hidden></section>
   <section class="stats ig-only" id="when" aria-label="Коли писати" hidden></section>
@@ -88,6 +127,14 @@
 <div class="sendbar" id="sendbar" hidden>
   <span id="send-count"></span>
   <button class="primary" id="btn-send-open" type="button">Надіслати обрані</button>
+</div>
+
+<nav class="source dock" aria-label="Джерело лідів">
+  <span class="dock__ind" aria-hidden="true"></span>
+  <button type="button" class="fchip" data-src="ig" aria-pressed="true">Instagram</button>
+  <button type="button" class="fchip" data-src="tg" aria-pressed="false">Telegram</button>
+  <button type="button" class="fchip" data-src="gm" aria-pressed="false">Google Maps</button>
+</nav>
 </div>
 
 <dialog id="dlg-lead" class="sheet" aria-labelledby="lead-title">
@@ -156,6 +203,6 @@
 </dialog>
 
 <div class="toast" id="toast" role="status" hidden><span id="toast-text"></span><button type="button" id="toast-act" hidden></button></div>
-<script src="script.js?v=7"></script>
+<script src="script.js?v=8"></script>
 </body>
 </html>
