@@ -659,6 +659,11 @@ function openGm(id) {
       ${l.maps_url ? a(l.maps_url, ICON.pin, "На карті") : ""}
       ${copyBtn(l.phone, "Копіювати номер")}
     </div>
+    ${textList(l, "dm").length ? `
+    <h4>Перше повідомлення (без посилання)</h4>
+    ${textBlock(l, "dm")}
+    <h4>Фолоуап (через ${FOLLOWUP_DAYS} дні без відповіді)</h4>
+    ${textBlock(l, "followup")}` : ""}
     ${emailBlock(id, l)}
     ${statusBlock(id)}
   `;
@@ -854,7 +859,9 @@ function textBlock(l, kind) {
   const i = Math.min(getVarIdx(l.id, kind), list.length - 1);
   const last = i >= list.length - 1;
   const pending = state.regenPending.has(l.id);
-  const more = last
+  const more = isGm(l.id)   // ліди Maps: тексти пише Claude вручну, регенерації через workflow немає
+    ? (list.length > 1 ? `<button class="linkbtn" type="button" data-act="${last ? "first" : "next"}">${ICON.refresh}${last ? "З початку" : "Інший варіант"}</button>` : "")
+    : last
     ? `<button class="linkbtn" type="button" data-act="regen" ${pending ? "disabled" : ""}>${ICON.refresh}${pending ? "Пишу нові…" : "Нові варіанти"}</button>`
       + (list.length > 1 ? `<button class="linkbtn" type="button" data-act="first">З початку</button>` : "")
     : `<button class="linkbtn" type="button" data-act="next">${ICON.refresh}Інший варіант</button>`;
@@ -868,7 +875,7 @@ function textBlock(l, kind) {
   </div>`;
 }
 function refreshVar(kind) {
-  const l = state.leads[state.openId];
+  const l = leadById(state.openId);
   const box = $(`#lead-body .var[data-kind="${kind}"]`);
   if (l && box) box.outerHTML = textBlock(l, kind);
 }
@@ -876,7 +883,7 @@ async function onVarClick(e) {
   const b = e.target.closest("[data-act]");
   const box = b && b.closest(".var");
   if (!box || b.disabled) return;
-  const id = state.openId, kind = box.dataset.kind, l = state.leads[id];
+  const id = state.openId, kind = box.dataset.kind, l = leadById(id);
   if (!l) return;
   const n = textList(l, kind).length;
   const i = Math.min(getVarIdx(id, kind), n - 1);
