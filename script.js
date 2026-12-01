@@ -16,7 +16,7 @@ const FOLLOWUP_DAYS = 4;
 const $ = (s, r = document) => r.querySelector(s);
 const state = {
   leads: {}, status: {}, sent: { log: [] }, lastRun: null, emailLimit: 8,
-  picked: new Set(), runTimer: null, pollTimer: null, mockupPending: new Set(),
+  picked: new Set(), runTimer: null, pollTimer: null,
   texts: {}, regenPending: new Set(), openId: null,
   deleted: { cleared_before: null, ids: {} }, pendingDel: new Set(), delTimer: null,
   runs: [], insight: null, nicheNames: {}, runId: null, ringMax: 0,
@@ -944,10 +944,10 @@ function openLead(id) {
     <pre class="msg">${esc(l.email.body)}</pre>
     ${sentFor(id) ? `<p class="small">Надіслано ${new Date(sentFor(id).ts).toLocaleString("uk-UA")} на ${esc(sentFor(id).to)}</p>` : ""}
     ${mailErr(id) ? `<p class="warn small">Лист не пішов: ${esc(mailErr(id))}</p>` : ""}` : "";
-  const pending = state.mockupPending.has(id);
+  // кнопку «Зробити макет» прибрано 2026-11-28: макети Володя робить вручну. Старі автомакети лишаються посиланням.
   const mock = l.mockup_url
-    ? `<div class="links"><a href="${esc(safeHref(l.mockup_url))}" target="_blank" rel="noopener">${ICON.open}Відкрити макет</a>${copyBtn(l.mockup_url, "Копіювати посилання")}</div>`
-    : `<button class="primary" type="button" id="btn-mockup" ${pending ? "disabled" : ""}>${pending ? "Макет робиться…" : "Зробити макет"}</button>`;
+    ? `<h4>Макет</h4><div class="links"><a href="${esc(safeHref(l.mockup_url))}" target="_blank" rel="noopener">${ICON.open}Відкрити макет</a>${copyBtn(l.mockup_url, "Копіювати посилання")}</div>`
+    : "";
   const after = l.mockup_url && textList(l, "after_yes").length
     ? textBlock(l, "after_yes")
     : l.mockup_url
@@ -973,7 +973,6 @@ function openLead(id) {
     ${textBlock(l, "followup")}
     ${mail}
     ${emailBlock(id, l)}
-    <h4>Макет</h4>
     ${mock}
     ${statusBlock(id)}
     <h4>Чому такий бал</h4>
@@ -982,8 +981,6 @@ function openLead(id) {
   `;
   bindStatus(id);
   bindEmail(id);
-  const mb = $("#btn-mockup");
-  if (mb) mb.addEventListener("click", () => requestMockup(id));
   if (!$("#dlg-lead").open) $("#dlg-lead").showModal();
 }
 
@@ -1260,31 +1257,6 @@ async function resumeRun() {
       await watchRun(run.id, async () => { await loadAll(); toast("Нові ліди завантажено"); });
     }
   } catch (_) { /* тихо: панель працює і без цього */ }
-}
-
-async function requestMockup(id) {
-  state.mockupPending.add(id);
-  openLead(id);
-  try {
-    const { id: runId } = await dispatch("mockup.yml", { id });
-    toast("Макет робиться, це 3-10 хвилин");
-    if (!runId) return;
-    const poll = setInterval(async () => {
-      try {
-        const run = await gh(repoPath(`/actions/runs/${runId}`));
-        if (run.status !== "completed") return;
-        clearInterval(poll);
-        state.mockupPending.delete(id);
-        if (run.conclusion === "success") { await loadAll(); toast("Макет готовий"); }
-        else toast("Макет не вдався, дивись лог в Actions");
-        if ($("#dlg-lead").open) openLead(id);
-      } catch (_) { /* наступна спроба */ }
-    }, 15000);
-  } catch (e) {
-    state.mockupPending.delete(id);
-    toast(e.message);
-    openLead(id);
-  }
 }
 
 /* ---------------------------------------------------------------- розсилка */
