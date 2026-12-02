@@ -217,6 +217,8 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .chip.new { background: var(--orange); color: var(--ink); }
 .chip.st { background: var(--text); color: var(--ink); }
 .chip.warn { color: var(--orange); }
+.chip.country { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; letter-spacing: .04em; }
+.chip .flag { stroke: none; width: 15px; height: 10px; border-radius: 2px; box-shadow: 0 0 0 1px rgb(255 255 255 / .18); flex: none; }
 .channels { display: inline-flex; gap: 8px; color: var(--muted); margin-left: 4px; }
 .channels svg { width: 16px; height: 16px; }
 .card-foot { display: flex; justify-content: flex-end; align-items: center; gap: 4px; }

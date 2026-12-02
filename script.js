@@ -356,6 +356,34 @@ function chLink(ch, v) {
   }[ch];
 }
 
+/* ---------------------------------------------------------------- країни ЄС (Maps: country, Telegram: region) */
+const COUNTRY_UK = { UA: "Україна", PL: "Польща", CZ: "Чехія", SK: "Словаччина", DE: "Німеччина", AT: "Австрія", LT: "Литва", IT: "Італія", ES: "Іспанія" };
+const FLAG = {   // спрощені прапори 3:2, тільки смуги / трикутник
+  UA: [["#0057B7", 0, 0, 3, 1], ["#FFD700", 0, 1, 3, 1]],
+  PL: [["#FFFFFF", 0, 0, 3, 1], ["#DC143C", 0, 1, 3, 1]],
+  DE: [["#000000", 0, 0, 3, .667], ["#DD0000", 0, .667, 3, .667], ["#FFCE00", 0, 1.333, 3, .667]],
+  SK: [["#FFFFFF", 0, 0, 3, .667], ["#0B4EA2", 0, .667, 3, .667], ["#EE1C25", 0, 1.333, 3, .667]],
+  AT: [["#ED2939", 0, 0, 3, .667], ["#FFFFFF", 0, .667, 3, .667], ["#ED2939", 0, 1.333, 3, .667]],
+  LT: [["#FDB913", 0, 0, 3, .667], ["#006A44", 0, .667, 3, .667], ["#C1272D", 0, 1.333, 3, .667]],
+  IT: [["#009246", 0, 0, 1, 2], ["#FFFFFF", 1, 0, 1, 2], ["#CE2B37", 2, 0, 1, 2]],
+  ES: [["#AA151B", 0, 0, 3, .5], ["#F1BF00", 0, .5, 3, 1], ["#AA151B", 0, 1.5, 3, .5]],
+  CZ: [["#FFFFFF", 0, 0, 3, 1], ["#D7141A", 0, 1, 3, 1]],
+};
+const countryCode = (l) => String(l.country || l.region || "").trim().toUpperCase();
+const isAbroad = (l) => { const c = countryCode(l); return !!c && c !== "UA"; };
+function flagSvg(cc) {
+  const f = FLAG[cc];
+  if (!f) return "";
+  const rects = f.map(([c, x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}"/>`).join("");
+  const cz = cc === "CZ" ? '<path d="M0 0 1.5 1 0 2Z" fill="#11457E"/>' : "";
+  return `<svg class="flag" viewBox="0 0 3 2" aria-hidden="true">${rects}${cz}</svg>`;
+}
+function countryChip(l) {
+  if (!isAbroad(l)) return "";
+  const cc = countryCode(l);
+  return `<span class="chip country" title="${esc(COUNTRY_UK[cc] || cc)}">${flagSvg(cc)}${esc(cc)}</span>`;
+}
+
 /* ---------------------------------------------------------------- рендер */
 /* ---------------------------------------------------------------- фільтр і пошук */
 function getFilter() {
@@ -493,12 +521,13 @@ function tgCard(l) {
     </div>
     <p class="excerpt">${esc(String(l.text || "").slice(0, 220))}</p>
     <div class="chips">
+      ${countryChip(l)}
       <span class="chip">${esc(TG_TYPE[l.type] || "Лід")}</span>
       ${l.budget ? `<span class="chip">${esc(l.budget)}</span>` : ""}
       ${st ? `<span class="chip st">${esc(STATUS[st.code] || st.code)}${kyivParts(st.ts) ? ` / ${esc(whenShort(st.ts))}` : ""}</span>` : ""}
       ${l.needs_review ? '<span class="chip warn">Перевірити текст</span>' : ""}
       ${needsFollowup(l.id) ? '<span class="chip">Час для фолоуапу</span>' : ""}
-      ${l.author ? `<span class="channels" role="img" aria-label="Є автор у Telegram">${ICON.telegram}</span>` : ""}
+      ${l.contact_kind === "phone" ? `<span class="channels" role="img" aria-label="Є телефон у пості">${ICON.phone}</span>` : l.author || l.contact_kind === "tg" ? `<span class="channels" role="img" aria-label="Є контакт у Telegram">${ICON.telegram}</span>` : ""}
     </div>
     <div class="card-foot">
       <span></span>
@@ -508,6 +537,26 @@ function tgCard(l) {
   el.querySelector(".card-open").addEventListener("click", () => openLead(l.id));
   el.querySelector(".card-del").addEventListener("click", () => deleteLead(l.id));
   return el;
+}
+
+/* прямий контакт з поста: contact_kind = phone | tg (з 2026-12-02) */
+function tgContactLinks(l) {
+  const c = String(l.contact || "").trim();
+  if (!c) return "";
+  const ext = (href, icon, label) => `<a href="${esc(safeHref(href))}"${href.startsWith("https") ? ' target="_blank" rel="noopener"' : ""}>${icon}${esc(label)}</a>`;
+  if (l.contact_kind === "phone") {
+    const d = c.replace(/\D/g, "");
+    if (d.length < 9) return "";
+    return ext(chLink("phone", d), ICON.phone, "Зателефонувати")
+      + ext(chLink(isAbroad(l) || !d.startsWith("380") ? "whatsapp" : "viber", d), isAbroad(l) || !d.startsWith("380") ? ICON.whatsapp : ICON.viber, isAbroad(l) || !d.startsWith("380") ? "WhatsApp" : "Viber")
+      + copyBtn(c, "Копіювати номер");
+  }
+  if (l.contact_kind === "tg") {
+    const nick = c.replace(/^@|^https?:\/\/t\.me\//i, "").replace(/[^\w]/g, "");
+    if (!nick || (l.author && nick.toLowerCase() === String(l.author).toLowerCase())) return "";
+    return ext(chLink("telegram", nick), ICON.telegram, "Написати @" + nick);
+  }
+  return "";
 }
 
 function openTg(id) {
@@ -521,6 +570,7 @@ function openTg(id) {
     ["Опубліковано", `${whenLong(l.date) || ""} (${ago(l.date)})`],
     ["Оцінка", `${l.score}, ${tgTier(l.score || 0)}`],
     ["Україна", YNU[l.ukraine] || "невідомо"],
+    ...(isAbroad(l) ? [["Ринок", `${COUNTRY_UK[countryCode(l)] || countryCode(l)} (діаспора)`]] : []),
     ...(l.type === "vacancy" ? [["Фріланс", YNU[l.freelance] || "невідомо"]] : []),
     ...(l.budget ? [["Бюджет", l.budget]] : []),
     ...(l.deadline ? [["Терміни", l.deadline]] : []),
@@ -537,6 +587,7 @@ function openTg(id) {
     <div class="links">
       <a href="${esc(safeHref(tgPost(l)))}" target="_blank" rel="noopener">${ICON.open}Відкрити пост</a>
       ${l.author ? `<a href="${esc(safeHref(tgUser(l.author)))}" target="_blank" rel="noopener">${ICON.telegram}Написати @${esc(l.author)}</a>` : ""}
+      ${tgContactLinks(l)}
     </div>
     <h4>Відповідь (відправляєш сам)</h4>
     ${l.reply ? `<pre class="msg">${esc(l.reply)}</pre><div class="links">${copyBtn(l.reply, "Копіювати")}</div>` : '<p class="small muted">Тексту немає.</p>'}
@@ -566,7 +617,7 @@ function gmSort(list) {
 function matchGm(l, q) {
   if (!$("#gm-weak").checked && (l.score || 0) < state.gmMin) return false;
   if (!q) return true;
-  return [l.name, l.city, l.category, l.address, l.phone, l.instagram, state.nicheNames[l.niche]].some((x) => norm(x).includes(q));
+  return [l.name, l.city, l.category, l.address, l.phone, l.instagram, state.nicheNames[l.niche], isAbroad(l) ? countryCode(l) : "", COUNTRY_UK[countryCode(l)]].some((x) => norm(x).includes(q));
 }
 function renderGm() {
   document.body.dataset.src = "gm";
@@ -613,10 +664,11 @@ function gmCard(l) {
     </div>
     <p class="excerpt">Рейтинг ${esc(ratingUk(l.rating))}, ${esc(reviewsUk(l.reviews || 0))}. Відкрився приблизно: ${esc(monthUk(l.opened_approx))}</p>
     <div class="chips">
+      ${countryChip(l)}
       <span class="chip">${esc(state.nicheNames[l.niche] || l.niche)}</span>
       ${st ? `<span class="chip st">${esc(STATUS[st.code] || st.code)}${kyivParts(st.ts) ? ` / ${esc(whenShort(st.ts))}` : ""}</span>` : ""}
       ${needsFollowup(l.id) ? '<span class="chip">Час для фолоуапу</span>' : ""}
-      <span class="channels" role="img" aria-label="Канали звʼязку">${ICON.phone}${l.phone_mobile ? ICON.viber : ""}${l.instagram ? ICON.instagram : ""}</span>
+      <span class="channels" role="img" aria-label="Канали звʼязку">${ICON.phone}${l.phone_mobile && isAbroad(l) ? ICON.whatsapp : ""}${l.phone_mobile ? ICON.viber : ""}${l.instagram ? ICON.instagram : ""}</span>
     </div>
     <div class="card-foot">
       <span class="small muted">${esc(ago(l.found_at))}</span>
@@ -635,6 +687,7 @@ function openGm(id) {
   const kv = [
     ["Що це", l.category || state.nicheNames[l.niche] || l.niche],
     ["Місто", l.city],
+    ...(isAbroad(l) ? [["Країна", COUNTRY_UK[countryCode(l)] || countryCode(l)]] : []),
     ...(l.address ? [["Адреса", l.address]] : []),
     ["Телефон", `${l.phone}${l.phone_mobile ? " (мобільний)" : ""}`],
     ["Рейтинг", `${ratingUk(l.rating)}, ${reviewsUk(l.reviews || 0)}`],
@@ -654,6 +707,7 @@ function openGm(id) {
     <h4>Звʼязатися</h4>
     <div class="links">
       ${a(chLink("phone", l.phone), ICON.phone, "Зателефонувати")}
+      ${l.phone_mobile && isAbroad(l) ? a(chLink("whatsapp", l.phone), ICON.whatsapp, "WhatsApp") : ""}
       ${l.phone_mobile ? a(chLink("viber", l.phone), ICON.viber, "Viber") : ""}
       ${l.instagram ? a(chLink("instagram", l.instagram), ICON.instagram, "@" + l.instagram) : ""}
       ${l.maps_url ? a(l.maps_url, ICON.pin, "На карті") : ""}
