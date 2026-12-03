@@ -277,6 +277,10 @@ table.bd td.pts { text-align: right; font-variant-numeric: tabular-nums; white-s
 .status-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .status-row button[aria-pressed="true"] { background: var(--text); color: var(--ink); box-shadow: none; }
 .warn { color: var(--orange); }
+.mock-prev { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 10px; }
+.mock-prev a { display: block; border-radius: var(--r-in); overflow: hidden; background: var(--surface-2); }
+.mock-prev img { display: block; width: 100%; height: auto; }
+@media (max-width: 420px) { .mock-prev { grid-template-columns: 1fr; } }
 
 label[for="token"] { display: block; margin: 8px 0 6px; }
 label[for="st-note"] { display: block; margin-bottom: 6px; }

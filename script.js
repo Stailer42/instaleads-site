@@ -23,6 +23,7 @@ const state = {
   tg: {}, tgRuns: [], src: "ig", tgMin: 40,
   gm: {}, gmRuns: [], gmMin: 40,
   manualEmails: {}, emailTexts: {}, emailPending: new Set(), emailPendingSince: {},
+  mockLocal: {}, mockQueued: new Set(), mockBusy: new Set(), mockImg: {},
 };
 const VAR_KINDS = ["dm", "followup", "after_yes"];
 const VAR_KEY = "instaleads.var";
@@ -205,7 +206,7 @@ async function loadAll() {
   }
   notice("");
   try {
-    const [leads, status, sent, last, cfgText, mocks, texts, deleted, runsIdx, insight, tgLeads, tgRuns, gmLeads, gmRuns, manualEmails, emailTexts] = await Promise.all([
+    const [leads, status, sent, last, cfgText, mocks, texts, deleted, runsIdx, insight, tgLeads, tgRuns, gmLeads, gmRuns, manualEmails, emailTexts, mockLocal, mockReqs] = await Promise.all([
       readJson("data/leads.json", {}), readJson("data/status.json", {}), readJson("data/sent.json", { log: [] }),
       readJson("data/last_run.json", null), readText("config.yaml"), readOverlays("mockups"), readOverlays("texts"),
       readJson("data/deleted.json", { cleared_before: null, ids: {} }), readJson("data/runs_index.json", null),
@@ -213,6 +214,7 @@ async function loadAll() {
       readJson("data/tg_leads.json", {}), readJson("data/tg_runs.json", { runs: [] }),
       readJson("data/maps_leads.json", {}), readJson("data/maps_runs.json", { runs: [] }),
       readJson("data/manual_emails.json", {}), readOverlays("email_texts"),
+      readJson("data/mockups_local.json", {}), readOverlays("mockup_requests"),
     ]);
     state.leads = leads.data || {};
     for (const ov of mocks) {           // накладки від workflow mockup
@@ -237,6 +239,8 @@ async function loadAll() {
     state.gm = gmLeads.data || {};
     state.gmRuns = Array.isArray(gmRuns.data?.runs) ? gmRuns.data.runs : [];
     state.manualEmails = manualEmails.data || {};
+    state.mockLocal = mockLocal.data || {};
+    state.mockQueued = new Set(mockReqs.map((r) => r.id));
     state.emailTexts = {};
     for (const t of emailTexts) {
       state.emailTexts[t.id] = t;
@@ -719,11 +723,125 @@ function openGm(id) {
     <h4>Фолоуап (через ${FOLLOWUP_DAYS} дні без відповіді)</h4>
     ${textBlock(l, "followup")}` : ""}
     ${emailBlock(id, l)}
+    ${mockBlock(id, l)}
     ${statusBlock(id)}
   `;
   bindStatus(id);
   bindEmail(id);
+  bindMock(id);
   if (!$("#dlg-lead").open) $("#dlg-lead").showModal();
+}
+
+/* ---------------------------------------------------------------- макети (tmp/plans/mockup-queue-button.md)
+   «Зробити макет» → data/mockup_requests/<ts>.json → мак (іконка «InstaLeads Макети», scripts/mockup_local) робить
+   макет скілом і пише data/mockups_local.json + data/mockups_local/<slug>/ → «Опублікувати» → mockup_publish.yml. */
+function leadIg(id, l) {
+  if (String(id).startsWith("ig:")) return String(id).slice(3);
+  return (l && typeof l.instagram === "string" && l.instagram) || "";
+}
+function mockUrl(id, l) { return state.mockLocal[id]?.mockup_url || l?.mockup_url || ""; }
+function mockBlock(id, l) {
+  if (isTg(id)) return "";
+  const st = state.mockLocal[id] || {};
+  const url = mockUrl(id, l);
+  if (url) {
+    return `<h4>Макет</h4><div class="links"><a href="${esc(safeHref(url))}" target="_blank" rel="noopener">${ICON.open}Відкрити макет</a>${copyBtn(url, "Копіювати посилання")}</div>`;
+  }
+  if (!leadIg(id, l)) return "";
+  const busy = state.mockBusy.has(id);
+  let body;
+  if (st.status === "done") {
+    body = `<div class="mock-prev" id="mock-prev"><p class="small muted">Завантажую превʼю…</p></div>
+      <p class="small muted">Відео й повний сайт на маку: ~/instaleads-mockups/${esc(st.slug || "")}/</p>
+      <button class="primary" type="button" id="btn-mock-pub" ${busy ? "disabled" : ""}>${busy ? "Публікую…" : "Опублікувати"}</button>
+      <p class="small muted">Сайт з фото бізнесу стане доступним за посиланням. Публікуй, коли переглянув.</p>`;
+  } else if (st.status === "working") {
+    body = `<p class="small">Макет робиться на маку (почато ${esc(ago(st.updated_at))}). Це 20-40 хвилин.</p>`;
+  } else if (state.mockQueued.has(id) || busy) {
+    body = `<p class="small">У черзі. Запусти на маку іконку «InstaLeads Макети».</p>`;
+  } else {
+    body = `${st.status === "failed" ? `<p class="warn small">Минулого разу не вдався: ${esc(st.error || "без причини")}</p>` : ""}
+      <button class="primary" type="button" id="btn-mockup">${st.status === "failed" ? "Спробувати ще раз" : "Зробити макет"}</button>
+      <p class="small muted">Макет з фото їхнього Instagram робить мак: після натискання запусти іконку «InstaLeads Макети».</p>`;
+  }
+  return `<h4>Макет</h4>${body}`;
+}
+function bindMock(id) {
+  const mb = $("#btn-mockup");
+  if (mb) mb.addEventListener("click", () => requestMockup(id));
+  const pb = $("#btn-mock-pub");
+  if (pb) pb.addEventListener("click", () => publishMockup(id));
+  if ($("#mock-prev")) loadMockPreview(id);
+}
+async function ghBlobUrl(path, ver = "") {
+  const key = `${path}#${ver}`;
+  if (state.mockImg[key]) return state.mockImg[key];
+  const res = await fetch(API + repoPath(`/contents/${path}?ref=${CFG.branch}`), {
+    cache: "no-store",
+    headers: { Authorization: `Bearer ${token()}`, Accept: "application/vnd.github.raw", "X-GitHub-Api-Version": "2022-11-28" },
+  });
+  if (!res.ok) return null;
+  state.mockImg[key] = URL.createObjectURL(await res.blob());
+  return state.mockImg[key];
+}
+async function loadMockPreview(id) {
+  const st = state.mockLocal[id] || {};
+  if (!/^[a-z0-9-]{1,60}$/.test(st.slug || "")) return;
+  const names = [["desktop.png", "Сайт на компʼютері"], ["phones.png", "Сайт на телефонах"]];
+  // ?v=updated_at: після нового макета з тим самим slug превʼю не береться зі старого кешу
+  const urls = await Promise.all(names.map(([f]) => ghBlobUrl(`data/mockups_local/${st.slug}/promo/${f}`, st.updated_at || "").catch(() => null)));
+  const box = $("#mock-prev");
+  if (!box || state.openId !== id) return;
+  box.innerHTML = urls.some(Boolean)
+    ? names.map(([, alt], i) => (urls[i] ? `<a href="${urls[i]}" target="_blank" rel="noopener"><img src="${urls[i]}" alt="${esc(alt)}" loading="lazy"></a>` : "")).join("")
+    : `<p class="small muted">Превʼю не завантажилось, відкрий папку на маку.</p>`;
+}
+async function requestMockup(id) {
+  state.mockBusy.add(id);
+  openLead(id);
+  try {
+    const ts = new Date().toISOString();
+    const name = `${ts.replace(/[:.]/g, "-")}-${Math.random().toString(36).slice(2, 8)}.json`;
+    await gh(repoPath(`/contents/data/mockup_requests/${name}`), {
+      method: "PUT",
+      body: JSON.stringify({ message: `mockup request: ${id}`, content: b64encode(JSON.stringify({ id, ts }) + "\n"), branch: CFG.branch }),
+    });
+    state.mockQueued.add(id);
+    toast("Макет у черзі. Запусти на маку іконку «InstaLeads Макети»", { ms: 6000 });
+  } catch (e) {
+    toast(e.message);
+  }
+  state.mockBusy.delete(id);
+  if (state.openId === id && $("#dlg-lead").open) openLead(id);
+}
+async function publishMockup(id) {
+  state.mockBusy.add(id);
+  openLead(id);
+  try {
+    const { id: runId } = await dispatch("mockup_publish.yml", { id });
+    toast("Публікую макет, 1-2 хвилини");
+    if (!runId) {
+      state.mockBusy.delete(id);
+      toast("Публікацію запущено, онови сторінку за 2 хвилини");
+      if ($("#dlg-lead").open && state.openId === id) openLead(id);
+      return;
+    }
+    const poll = setInterval(async () => {
+      try {
+        const run = await gh(repoPath(`/actions/runs/${runId}`));
+        if (run.status !== "completed") return;
+        clearInterval(poll);
+        state.mockBusy.delete(id);
+        if (run.conclusion === "success") { await loadAll(); toast("Макет опубліковано, посилання в картці"); }
+        else toast("Не вдалося опублікувати, дивись лог в Actions");
+        if ($("#dlg-lead").open && state.openId === id) openLead(id);
+      } catch (_) { /* наступна спроба */ }
+    }, 15000);
+  } catch (e) {
+    state.mockBusy.delete(id);
+    toast(e.message);
+    if ($("#dlg-lead").open && state.openId === id) openLead(id);
+  }
 }
 
 /* ---------------------------------------------------------------- ручний email (tmp/plans/manual-email.md)
@@ -1009,13 +1127,12 @@ function openLead(id) {
     <pre class="msg">${esc(l.email.body)}</pre>
     ${sentFor(id) ? `<p class="small">Надіслано ${new Date(sentFor(id).ts).toLocaleString("uk-UA")} на ${esc(sentFor(id).to)}</p>` : ""}
     ${mailErr(id) ? `<p class="warn small">Лист не пішов: ${esc(mailErr(id))}</p>` : ""}` : "";
-  // кнопку «Зробити макет» прибрано 2026-11-28: макети Володя робить вручну. Старі автомакети лишаються посиланням.
-  const mock = l.mockup_url
-    ? `<h4>Макет</h4><div class="links"><a href="${esc(safeHref(l.mockup_url))}" target="_blank" rel="noopener">${ICON.open}Відкрити макет</a>${copyBtn(l.mockup_url, "Копіювати посилання")}</div>`
-    : "";
-  const after = l.mockup_url && textList(l, "after_yes").length
+  // кнопка «Зробити макет» повернулась 2026-12-03: черга → мак (іконка «InstaLeads Макети»), див. mockBlock
+  const mock = mockBlock(id, l);
+  const murl = mockUrl(id, l);
+  const after = murl && textList(l, "after_yes").length
     ? textBlock(l, "after_yes")
-    : l.mockup_url
+    : murl
       ? `<p class="small muted">Скиньте посилання на макет з блоку «Макет» нижче.</p>`
       : `<p class="small muted">Спершу зробіть макет кнопкою нижче. Текст з посиланням з'явиться тут.</p>`;
   $("#lead-body").innerHTML = `
@@ -1046,6 +1163,7 @@ function openLead(id) {
   `;
   bindStatus(id);
   bindEmail(id);
+  bindMock(id);
   if (!$("#dlg-lead").open) $("#dlg-lead").showModal();
 }
 
